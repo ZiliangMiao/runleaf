@@ -117,7 +117,19 @@ export const getLoggedModelArtifactLocationUrl = (path: string, loggedModelId: s
   )}`;
 };
 
+/** Deeplore: a pseudo run id under which the artifact previews read the files of one release version. */
+const RELEASE_RUN_UUID_PREFIX = 'deeplore-release:';
+
+export const getReleaseArtifactRunUuid = (name: string, version: string) =>
+  `${RELEASE_RUN_UUID_PREFIX}${name}/${version}`;
+
 export const getArtifactLocationUrl = (path: string, runUuid: string) => {
+  if (runUuid.startsWith(RELEASE_RUN_UUID_PREFIX)) {
+    const [name, version] = runUuid.slice(RELEASE_RUN_UUID_PREFIX.length).split('/');
+    return `ajax-api/2.0/deeplore/releases/${encodeURIComponent(name)}/versions/${encodeURIComponent(
+      version,
+    )}/file?path=${encodeURIComponent(path)}`;
+  }
   const artifactEndpointPath = 'get-artifact';
   return `${artifactEndpointPath}?path=${encodeURIComponent(path)}&run_uuid=${encodeURIComponent(runUuid)}`;
 };

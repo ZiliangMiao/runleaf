@@ -18,6 +18,7 @@ const classNames = {
 const isExperimentsActive = (location: Location) => matchPath('/experiments/*', location.pathname);
 const isModelsActive = (location: Location) => matchPath('/models/*', location.pathname);
 const isDatasetsActive = (location: Location) => matchPath('/datasets/*', location.pathname);
+const isReleasesActive = (location: Location) => matchPath('/releases/*', location.pathname);
 const isHardwareActive = (location: Location) => matchPath('/hardware/*', location.pathname);
 
 export const MlflowHeader = ({
@@ -94,6 +95,12 @@ export const MlflowHeader = ({
           style={isDatasetsActive(location) ? classNames.activeNavLink : undefined}
         >
           Datasets
+        </Link>
+        <Link
+          to={ExperimentTrackingRoutes.releasesPageRoute}
+          style={isReleasesActive(location) ? classNames.activeNavLink : undefined}
+        >
+          Releases
         </Link>
         <Link
           to={ExperimentTrackingRoutes.hardwarePageRoute}

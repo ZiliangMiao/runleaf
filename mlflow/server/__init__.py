@@ -133,14 +133,15 @@ def serve_get_logged_model_artifact(model_id: str):
     return get_logged_model_artifact_handler(model_id)
 
 
-# Deeplore: datasets, evaluations, projects, hardware status, the Netron model viewer and
-# artifact directory downloads.
+# Deeplore: datasets, evaluations, projects, hardware status, the Netron model viewer,
+# artifact directory downloads and releases.
 from mlflow.deeplore.artifact_api import register_artifact_routes
 from mlflow.deeplore.dataset_api import register_dataset_routes
 from mlflow.deeplore.evaluation_api import register_evaluation_routes
 from mlflow.deeplore.hardware_api import register_hardware_routes
 from mlflow.deeplore.netron_api import register_netron_routes
 from mlflow.deeplore.project_api import register_project_routes
+from mlflow.deeplore.release_api import register_release_routes
 
 register_dataset_routes(app)
 register_evaluation_routes(app)
@@ -148,6 +149,7 @@ register_project_routes(app)
 register_hardware_routes(app)
 register_netron_routes(app)
 register_artifact_routes(app)
+register_release_routes(app)
 
 
 # We expect the react app to be built assuming it is hosted at /static-files, so that requests for

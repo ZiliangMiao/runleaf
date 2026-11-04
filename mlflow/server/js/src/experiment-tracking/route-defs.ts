@@ -81,4 +81,9 @@ export const getRouteDefs = () => [
     element: createLazyRouteElement(() => import('./pages/hardware/HardwarePage')),
     pageId: 'mlflow.hardware',
   },
+  {
+    path: RoutePaths.releasesPage,
+    element: createLazyRouteElement(() => import('./pages/releases/ReleasesPage')),
+    pageId: 'mlflow.releases',
+  },
 ];

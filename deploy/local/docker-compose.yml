@@ -40,6 +40,10 @@ services:
       # --- hardware page ---
       # label=path: the host's / holds the mounted .gitconfig, its /data holds /data/Projects.
       DEEPLORE_HARDWARE_DISKS: /=/home/bld/.gitconfig:/data=/data/Projects
+      # --- releases ---
+      DEEPLORE_GITLAB_URL: https://gitlab.deeplore.cc
+      # read_api token of the release account ai@deeplore.com, kept in the git-ignored deploy/local/.env.
+      DEEPLORE_GITLAB_TOKEN: ${DEEPLORE_GITLAB_TOKEN:-}
     # --- hardware page ---
     # Host PIDs, plus the host's user names, let GPU processes show their user and command.
     pid: host

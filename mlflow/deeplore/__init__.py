@@ -11,5 +11,7 @@ Modules:
 - ``hardware_api``: live CPU, memory, disk and GPU status of the server's host through nvitop.
 - ``netron_api``: the Netron model viewer, served for model artifacts.
 - ``artifact_api``: run artifact directories, downloaded as one zip archive.
+- ``release_registry``: released versions of on-device file packages and their files.
+- ``release_api``: release REST endpoints, the publish pipeline and GitLab source browsing.
 - ``monitor_history``: run monitor history.
 """

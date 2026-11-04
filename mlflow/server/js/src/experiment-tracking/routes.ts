@@ -68,6 +68,10 @@ export class RoutePaths {
   static get hardwarePage() {
     return createMLflowRoutePath('/hardware');
   }
+  /** Route path for Deeplore releases: versioned file packages for embedded devices. */
+  static get releasesPage() {
+    return createMLflowRoutePath('/releases');
+  }
 }
 
 // Concrete routes and functions for generating parametrized paths
@@ -241,6 +245,11 @@ class Routes {
   /** Route for the tracking server's live hardware status. */
   static get hardwarePageRoute() {
     return RoutePaths.hardwarePage;
+  }
+
+  /** Route for Deeplore releases: versioned file packages for embedded devices. */
+  static get releasesPageRoute() {
+    return RoutePaths.releasesPage;
   }
 }
 
