@@ -6,7 +6,7 @@
  */
 
 import React from 'react';
-import { Typography } from '@databricks/design-system';
+import { DownloadIcon, Typography } from '@databricks/design-system';
 import { shallowWithIntl, mountWithIntl } from '@mlflow/mlflow/src/common/utils/TestUtils.enzyme';
 import { ArtifactView, ArtifactViewImpl } from './ArtifactView';
 import ShowArtifactTextView from './artifact-view-components/ShowArtifactTextView';
@@ -180,5 +180,30 @@ describe('ArtifactView', () => {
     const geojsonFileElement = wrapper.find('NodeHeader').at(0);
     geojsonFileElement.simulate('click');
     expect(wrapper.find(LazyShowArtifactMapView)).toHaveLength(1);
+  });
+  test('should download a run artifact directory as zip', () => {
+    wrapper = getWrapper(getMockStore(getTestArtifactNode()), minimalProps);
+    wrapper.find('NodeHeader').at(1).simulate('click');
+    const downloadButton = wrapper.find('button').filterWhere((button: any) => button.find(DownloadIcon).length > 0);
+    expect(downloadButton).toHaveLength(1);
+
+    const oldLocation = window.location;
+    // @ts-expect-error TS(2790): The operand of a 'delete' operator must be optional.
+    delete window.location;
+    // @ts-expect-error TS(2322): Type '{ href: string; }' is not assignable to type 'Location'.
+    window.location = { href: '' };
+    try {
+      downloadButton.simulate('click');
+      expect(window.location.href).toBe('ajax-api/2.0/deeplore/runs/fakeUuid/artifact-zip?path=dir1');
+    } finally {
+      window.location = oldLocation;
+    }
+  });
+  test('should not offer a directory download for logged model artifacts', () => {
+    // Logged model artifacts are read from the same store key, by the logged model ID.
+    const props = { ...minimalProps, isLoggedModelsMode: true, loggedModelId: 'fakeUuid' };
+    wrapper = getWrapper(getMockStore(getTestArtifactNode()), props);
+    wrapper.find('NodeHeader').at(1).simulate('click');
+    expect(wrapper.find(DownloadIcon)).toHaveLength(0);
   });
 });

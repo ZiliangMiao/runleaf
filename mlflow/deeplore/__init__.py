@@ -10,5 +10,6 @@ Modules:
 - ``project_api``: projects, the experiments they own and their server-allocated run numbers.
 - ``hardware_api``: live CPU, memory, disk and GPU status of the server's host through nvitop.
 - ``netron_api``: the Netron model viewer, served for model artifacts.
+- ``artifact_api``: run artifact directories, downloaded as one zip archive.
 - ``monitor_history``: run monitor history.
 """

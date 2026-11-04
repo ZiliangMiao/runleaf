@@ -1423,6 +1423,10 @@
     "defaultMessage": "X-axis:",
     "description": "Label for the radio button to toggle the control on the X-axis of the metric graph for the experiment"
   },
+  "L6s2r2": {
+    "defaultMessage": "Download directory as zip",
+    "description": "Link to download an artifact directory of the experiment run as one zip archive"
+  },
   "LEiN8m": {
     "defaultMessage": "Tags",
     "description": "Experiment page > group by runs control > tags section label"

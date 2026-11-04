@@ -39,7 +39,11 @@ import { getArtifactRootUri, getArtifacts } from '../reducers/Reducers';
 import { getAllModelVersions } from '../../model-registry/reducers';
 import { listArtifactsApi, listArtifactsLoggedModelApi } from '../actions';
 import { MLMODEL_FILE_NAME } from '../constants';
-import { getArtifactLocationUrl, getLoggedModelArtifactLocationUrl } from '../../common/utils/ArtifactUtils';
+import {
+  getArtifactLocationUrl,
+  getArtifactZipLocationUrl,
+  getLoggedModelArtifactLocationUrl,
+} from '../../common/utils/ArtifactUtils';
 import { ArtifactViewTree } from './ArtifactViewTree';
 import { useDesignSystemTheme } from '@databricks/design-system';
 import { Button } from '@databricks/design-system';
@@ -217,7 +221,9 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
   onDownloadClick(runUuid: any, artifactPath: any, loggedModelId?: string, isFallbackToLoggedModelArtifacts?: boolean) {
     // Logged model artifact API should be used when falling back to logged model artifacts on the run artifact page.
     if (runUuid && !isFallbackToLoggedModelArtifacts) {
-      window.location.href = getArtifactLocationUrl(artifactPath, runUuid);
+      window.location.href = this.activeNodeIsDirectory()
+        ? getArtifactZipLocationUrl(artifactPath, runUuid)
+        : getArtifactLocationUrl(artifactPath, runUuid);
     } else if (loggedModelId) {
       window.location.href = getLoggedModelArtifactLocationUrl(artifactPath, loggedModelId);
     }
@@ -248,10 +254,17 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
           <LegacyTooltip
             arrowPointAtCenter
             placement="topLeft"
-            title={this.props.intl.formatMessage({
-              defaultMessage: 'Download artifact',
-              description: 'Link to download the artifact of the experiment',
-            })}
+            title={
+              this.activeNodeIsDirectory()
+                ? this.props.intl.formatMessage({
+                    defaultMessage: 'Download directory as zip',
+                    description: 'Link to download an artifact directory of the experiment run as one zip archive',
+                  })
+                : this.props.intl.formatMessage({
+                    defaultMessage: 'Download artifact',
+                    description: 'Link to download the artifact of the experiment',
+                  })
+            }
           >
             <Button
               componentId="codegen_mlflow_app_src_experiment-tracking_components_artifactview.tsx_337"
@@ -275,7 +288,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
       toRender = this.renderModelVersionInfoSection(existingModelVersions, this.props.intl);
     } else if (this.activeNodeCanBeRegistered() && Utils.isModelRegistryEnabled()) {
       toRender = this.renderRegisterModelButton();
-    } else if (this.activeNodeIsDirectory()) {
+    } else if (this.activeNodeIsDirectory() && !this.activeDirectoryCanBeDownloaded()) {
       toRender = null;
     } else {
       toRender = this.renderControls();
@@ -412,6 +425,12 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
       // No node is highlighted so we're displaying the root, which is a directory.
       return true;
     }
+  }
+
+  // Deeplore: the tracking server zips run artifact directories; logged model artifacts have no such route.
+  activeDirectoryCanBeDownloaded() {
+    const { runUuid, isLoggedModelsMode, loggedModelId } = this.props;
+    return Boolean(runUuid) && !(isLoggedModelsMode && loggedModelId);
   }
 
   activeNodeCanBeRegistered() {

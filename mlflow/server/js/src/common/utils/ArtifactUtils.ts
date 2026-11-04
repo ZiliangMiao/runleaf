@@ -121,3 +121,8 @@ export const getArtifactLocationUrl = (path: string, runUuid: string) => {
   const artifactEndpointPath = 'get-artifact';
   return `${artifactEndpointPath}?path=${encodeURIComponent(path)}&run_uuid=${encodeURIComponent(runUuid)}`;
 };
+
+/** Deeplore: the tracking server streams one run artifact directory as a zip. */
+export const getArtifactZipLocationUrl = (path: string, runUuid: string) => {
+  return `ajax-api/2.0/deeplore/runs/${encodeURIComponent(runUuid)}/artifact-zip?path=${encodeURIComponent(path)}`;
+};
