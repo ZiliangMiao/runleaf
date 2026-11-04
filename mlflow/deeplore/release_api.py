@@ -4,8 +4,8 @@ Endpoints, served under both ``/api/2.0/deeplore`` and ``/ajax-api/2.0/deeplore`
 
     GET  /releases                                       every release and its latest version
     GET  /releases/<name>/versions                       versions of one release + next candidates
-    GET  /releases/<name>/versions/<version>             one version with its complete file list
-    GET  /releases/<name>/versions/<version>/file?path=  one file of a version, for preview
+    GET  /releases/<name>/versions/<version>             one version, its files and its manifest
+    GET  /releases/<name>/versions/<version>/file?path=  one file or the manifest, for preview
     POST /releases/<name>/versions                       publish a new version
     GET  /gitlab/repos                                   repositories the release account can read
     GET  /gitlab/commits?repo=                           recent commits of the default branch
@@ -21,6 +21,9 @@ artifact root: ``releases/<name>/<version>/<path>`` holds each file plus the
 generated ``manifest.json``, and ``releases/<name>/<name>-<version>.zip`` the
 whole version directory, extracting to ``<name>/<version>/...``. With an HTTP
 artifact root, both download straight from the artifact server without login.
+The manifest's bytes are a pure function of the registered file rows
+(``build_manifest``), so a version's listing describes the stored manifest
+without reading it; changing its format would misdescribe published versions.
 
 Publishing runs inside the request: validate, fetch the new files and the ones
 kept from the latest version, merge, upload, then register the version with
@@ -53,6 +56,7 @@ answers one endpoint and ``register_*`` attaches routes.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import posixpath
@@ -191,18 +195,6 @@ def build_release_url(*parts: str) -> Optional[str]:
     elif parsed.scheme not in ("http", "https"):
         return None
     return "/".join([root, RELEASES_DIR, *(urllib.parse.quote(part) for part in parts)])
-
-
-def build_version_response(record: dict[str, Any]) -> dict[str, Any]:
-    """Add the archive's download URL to a version record, and each listed file's."""
-    name, version = record["name"], record["version"]
-    response = {**record, "download_url": build_release_url(name, f"{name}-{version}.zip")}
-    if "files" in record:
-        response["files"] = [
-            {**file, "url": build_release_url(name, version, file["path"])}
-            for file in record["files"]
-        ]
-    return response
 
 
 # ===== Paths: package path validation and file/directory conflicts =====
@@ -519,6 +511,28 @@ def _fetch_file(stage: Path, path: str, download: Callable[[Path], None]) -> dic
     return {"path": path, "md5": build_md5(target), "size": target.stat().st_size}
 
 
+def build_manifest(name: str, version: str, files: list[dict[str, Any]]) -> bytes:
+    """Return the bytes of a version's ``manifest.json``.
+
+    Args:
+        name: Release name.
+        version: Release version.
+        files: ``path``, ``md5``, ``size`` and ``source`` of every file, in any order.
+
+    Returns:
+        Two-space indented JSON listing the files by path, with a final newline.
+    """
+    manifest = {
+        "name": name,
+        "version": version,
+        "files": [
+            {key: file[key] for key in registry.FILE_FIELDS}
+            for file in sorted(files, key=lambda file: file["path"])
+        ],
+    }
+    return (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+
+
 def build_archive(stage: Path, name: str, version: str, target: Path) -> None:
     """Zip the staged version directory so that it extracts to ``<name>/<version>/...``."""
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -634,9 +648,7 @@ def publish_release_version(
             records.append(kept or {**record, "source": incoming[record["path"]].source})
 
         # Merge into the manifest and the archive.
-        records.sort(key=lambda record: record["path"])
-        manifest = {"name": name, "version": version, "files": records}
-        (stage / MANIFEST_FILE).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        (stage / MANIFEST_FILE).write_bytes(build_manifest(name, version, records))
         archive = Path(scratch) / f"{name}-{version}.zip"
         build_archive(stage, name, version, archive)
 
@@ -671,6 +683,34 @@ def _require_version(store: SqlAlchemyStore, name: str, version: str) -> dict[st
             f"release {name} has no version {version}", error_code=RESOURCE_DOES_NOT_EXIST
         )
     return record
+
+
+def build_version_response(record: dict[str, Any]) -> dict[str, Any]:
+    """Add download URLs to a version record; one listing its files also gets its manifest.
+
+    Args:
+        record: A version row, with its ``files`` when they were read.
+
+    Returns:
+        The record with ``download_url`` (the zip) and, with files, each
+        file's ``url`` and ``manifest``: the path, md5, size and URL of the
+        version's ``manifest.json``.
+    """
+    name, version = record["name"], record["version"]
+    response = {**record, "download_url": build_release_url(name, f"{name}-{version}.zip")}
+    if "files" in record:
+        response["files"] = [
+            {**file, "url": build_release_url(name, version, file["path"])}
+            for file in record["files"]
+        ]
+        manifest = build_manifest(name, version, record["files"])
+        response["manifest"] = {
+            "path": MANIFEST_FILE,
+            "md5": hashlib.md5(manifest, usedforsecurity=False).hexdigest(),
+            "size": len(manifest),
+            "url": build_release_url(name, version, MANIFEST_FILE),
+        }
+    return response
 
 
 def handle_list_releases() -> Response:
@@ -709,12 +749,12 @@ def handle_get_release_version(name: str, version: str) -> Response:
 
 
 def handle_get_release_file(name: str, version: str) -> Response:
-    """Send one listed file of a version as an attachment, like MLflow's ``get-artifact``."""
+    """Send one listed file or the manifest of a version as an attachment, like ``get-artifact``."""
     from mlflow.server.handlers import _response_with_file_attachment_headers
 
     path = request.args.get("path", "")
     record = _require_version(_get_store(), name, version)
-    if path not in {file["path"] for file in record["files"]}:
+    if path != MANIFEST_FILE and path not in {file["path"] for file in record["files"]}:
         raise MlflowException(
             f"{name} {version} has no file {path!r}", error_code=RESOURCE_DOES_NOT_EXIST
         )
