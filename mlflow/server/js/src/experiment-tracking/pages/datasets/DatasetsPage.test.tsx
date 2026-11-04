@@ -95,11 +95,18 @@ describe('DatasetsPage', () => {
     expect(within(versions).getByText('bld')).toBeInTheDocument();
 
     const version = screen.getByRole('region', { name: 'fulldive-bg v1.0.0' });
-    expect(within(version).getByTitle(COMMIT)).toBeInTheDocument();
-    expect(within(version).getByText('fulldive-bg-v1.0.0')).toBeInTheDocument();
-    const hashes = within(version).getByLabelText('Dataset hashes');
-    expect(within(hashes).getByText('a'.repeat(32))).toBeInTheDocument();
-    expect(within(hashes).getByText('null')).toBeInTheDocument();
+    const details = within(version).getByLabelText('Version details');
+    const titles = within(details)
+      .getAllByRole('row')
+      .map((row) => within(row).getAllByRole('cell')[0].textContent);
+    expect(titles).toEqual(['Git commit', 'Git tag', 'Source', 'Metrics', 'Train hash', 'Val hash', 'Test hash']);
+    expect(within(details).getByTitle(COMMIT)).toBeInTheDocument();
+    expect(within(details).getByText('fulldive-bg-v1.0.0')).toBeInTheDocument();
+    expect(within(details).getByText('a'.repeat(32))).toBeInTheDocument();
+    expect(within(details).getByText('null')).toBeInTheDocument();
+    // The changelog, release time and releaser are in the versions table, not repeated here.
+    expect(within(version).queryByText('initial background benchmark')).not.toBeInTheDocument();
+    expect(within(version).queryByText('bld')).not.toBeInTheDocument();
     expect(screen.queryByText(/Read-only/)).not.toBeInTheDocument();
     // The release form stays closed until Release is pressed.
     expect(screen.queryByRole('region', { name: 'Release form' })).not.toBeInTheDocument();
@@ -113,8 +120,8 @@ describe('DatasetsPage', () => {
     expect(
       within(version).getByText('Released before MLflow recorded releases; only its changelog is kept.'),
     ).toBeInTheDocument();
-    expect(within(version).getByText('hand-made set before MLflow releases')).toBeInTheDocument();
-    expect(within(version).queryByLabelText('Dataset hashes')).not.toBeInTheDocument();
+    expect(within(version).queryByText('hand-made set before MLflow releases')).not.toBeInTheDocument();
+    expect(within(version).queryByLabelText('Version details')).not.toBeInTheDocument();
   });
 
   test('Release opens the release form in place of the versions, and Cancel closes it', async () => {

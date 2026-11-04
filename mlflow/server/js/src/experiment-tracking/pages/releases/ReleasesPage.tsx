@@ -35,9 +35,7 @@ import {
   DownloadIconButton,
   ErrorText,
   ExternalLink,
-  Field,
   FieldLabel,
-  FieldList,
   Identifier,
   KeyButton,
   LifecycleButton,
@@ -471,18 +469,7 @@ const ReleaseDetails = ({
             </div>
           ) : (
             <>
-              <FieldList>
-                <Field label="Changelog">
-                  <span css={{ whiteSpace: 'pre-wrap' }}>{detail.data.changelog}</span>
-                </Field>
-                <Field label="Release time">
-                  <Timestamp ms={detail.data.release_time} />
-                </Field>
-              </FieldList>
-              <BlockHeader title="Files" />
-              <Typography.Hint>
-                The zip holds these files under {name}/{shownVersion}/. Select a file to preview it.
-              </Typography.Hint>
+              {/* Section 2 already shows the changelog and release time; this section is the files. */}
               <ReleaseFilesTable
                 files={files}
                 selectedPath={selectedFile?.path}

@@ -29,9 +29,8 @@ import { ScrollablePageWrapper } from '../../../common/components/ScrollablePage
 import { useSearchParams } from '../../../common/utils/RoutingUtils';
 import {
   COLUMN_WIDTHS,
-  Field,
   FieldLabel,
-  FieldList,
+  FieldTable,
   Identifier,
   KeyButton,
   LifecycleButton,
@@ -231,7 +230,10 @@ const getVersionRow = (view: DatasetVersionView): VersionRow => {
   };
 };
 
-/** Section 3's content: the selected version's fields, from the metadata.yaml it was released with. */
+/**
+ * Section 3's content: the metadata.yaml the selected version was released with, as a field table. The
+ * changelog, release time and releaser are in its row of the versions table, so they are not repeated.
+ */
 const DatasetVersionFields = ({ dataset, view }: { dataset: DatasetSummary; view: DatasetVersionView }) => {
   const { theme } = useDesignSystemTheme();
   const metadata: DatasetMetadata | null | undefined = view.release
@@ -239,65 +241,48 @@ const DatasetVersionFields = ({ dataset, view }: { dataset: DatasetSummary; view
     : view.local
     ? dataset.metadata
     : undefined;
+  if (!metadata) {
+    return <Typography.Hint>Released before MLflow recorded releases; only its changelog is kept.</Typography.Hint>;
+  }
   const hashes = view.release?.hashes ?? getDatasetHashes(metadata);
-  const releaseTime = getReleaseTime(view.release);
-  const notAvailable = <Typography.Hint>Not available</Typography.Hint>;
+  const notReleased = <Typography.Hint>{view.local ? 'Not released yet' : 'Not available'}</Typography.Hint>;
   return (
     <>
       {view.local && (
         <Typography.Hint>Working tree: edit data/{dataset.name}/metadata.yaml, then release it.</Typography.Hint>
       )}
-      {!view.local && !view.release && (
-        <Typography.Hint>Released before MLflow recorded releases; only its changelog is kept.</Typography.Hint>
-      )}
-      <FieldList>
-        <Field label="Changelog">{view.change ?? <Typography.Hint>No change recorded</Typography.Hint>}</Field>
-        <Field label="Release time">
-          {releaseTime ? <Timestamp ms={releaseTime} /> : <Typography.Hint>Not recorded</Typography.Hint>}
-        </Field>
-        {metadata && (
-          <>
-            <Field label="Released by">
-              {view.release?.released_by || <Typography.Hint>Not recorded</Typography.Hint>}
-            </Field>
-            <Field label="Git commit">
-              {view.release?.git_commit ? <Identifier>{view.release.git_commit}</Identifier> : notAvailable}
-            </Field>
-            <Field label="Git tag">
-              {view.release?.git_tag ? <Identifier>{view.release.git_tag}</Identifier> : notAvailable}
-            </Field>
-            <Field label="Source">{metadata.source || <Typography.Hint>Not specified</Typography.Hint>}</Field>
-            <Field label="Metrics">
+      <FieldTable
+        label="Version details"
+        rows={[
+          {
+            title: 'Git commit',
+            value: view.release?.git_commit ? <Identifier>{view.release.git_commit}</Identifier> : notReleased,
+          },
+          {
+            title: 'Git tag',
+            value: view.release?.git_tag ? <Identifier>{view.release.git_tag}</Identifier> : notReleased,
+          },
+          { title: 'Source', value: metadata.source || <Typography.Hint>Not specified</Typography.Hint> },
+          {
+            title: 'Metrics',
+            value: metadata.metrics?.length ? (
               <div css={{ display: 'flex', flexWrap: 'wrap', gap: theme.spacing.xs }}>
-                {metadata.metrics?.length ? (
-                  metadata.metrics.map((metric) => (
-                    <Tag key={metric} componentId="mlflow.datasets.details.metric" color="default" css={{ margin: 0 }}>
-                      {metric}
-                    </Tag>
-                  ))
-                ) : (
-                  <Typography.Hint>None configured</Typography.Hint>
-                )}
-              </div>
-            </Field>
-            <Field label="Hashes">
-              <div
-                aria-label="Dataset hashes"
-                css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}
-              >
-                {DATASET_SPLITS.map((split) => (
-                  <div key={split} css={{ display: 'flex', gap: theme.spacing.sm }}>
-                    <span css={{ flex: '0 0 48px' }}>{split}</span>
-                    <div css={{ flex: '1 1 0', minWidth: 0 }}>
-                      <Identifier>{hashes[split] ?? 'null'}</Identifier>
-                    </div>
-                  </div>
+                {metadata.metrics.map((metric) => (
+                  <Tag key={metric} componentId="mlflow.datasets.details.metric" color="default" css={{ margin: 0 }}>
+                    {metric}
+                  </Tag>
                 ))}
               </div>
-            </Field>
-          </>
-        )}
-      </FieldList>
+            ) : (
+              <Typography.Hint>None configured</Typography.Hint>
+            ),
+          },
+          ...DATASET_SPLITS.map((split) => ({
+            title: `${split[0].toUpperCase()}${split.slice(1)} hash`,
+            value: <Identifier>{hashes[split] ?? 'null'}</Identifier>,
+          })),
+        ]}
+      />
     </>
   );
 };

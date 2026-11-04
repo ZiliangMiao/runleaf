@@ -8,7 +8,9 @@
  * 1. the list of every dataset or release (Show archived, Create and Refresh sit in the page header);
  * 2. the versions of the selected one, newest first, with Release and its lifecycle action on the bar;
  *    Release swaps the versions table for the release form until it releases or is cancelled;
- * 3. the selected version, titled "<name> <version>": a vertical list of fields, then any content.
+ * 3. the selected version, titled "<name> <version>", as one table that repeats nothing from section 2:
+ *    the files of a release, or the fields of a dataset version in a field table, whose titles form its
+ *    first column instead of its first row.
  *
  * Text roles: every text takes exactly one role, and size, weight and color carry only these meanings.
  *
@@ -17,7 +19,7 @@
  * | page title    | Header    | bold    | primary   | the page                                                    |
  * | section title | lg (18)   | bold    | primary   | one of the three sections, on its tinted bar                |
  * | block title   | md (13)   | bold    | primary   | a part of a section: a form, its files, a preview           |
- * | column title  | md        | bold    | primary   | a table column                                              |
+ * | column title  | md        | bold    | primary   | a table column, or a row of a field table                   |
  * | body          | md        | regular | primary   | a value                                                     |
  * | key           | md        | regular | link      | clickable: selects a row, or opens a URL in a new tab       |
  * | selected key  | md        | bold    | link      | the selected row; the only bold text outside titles         |
@@ -266,30 +268,6 @@ export const BlockHeader = ({ title, actions }: { title: string; actions?: React
   />
 );
 
-const FIELD_LABEL_WIDTH = 120;
-
-/** A field: its label at a fixed width on the left, so that the values of a list of fields line up. */
-export const Field = ({ label, children }: { label: string; children: React.ReactNode }) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <div css={{ display: 'flex', gap: theme.spacing.sm, minWidth: 0 }}>
-      <div css={{ flex: `0 0 ${FIELD_LABEL_WIDTH}px` }}>
-        <FieldLabel>{label}</FieldLabel>
-      </div>
-      {/* The value is body text; without a size it would inherit the larger page default. */}
-      <div css={{ flex: '1 1 0', minWidth: 0, overflowWrap: 'anywhere', fontSize: theme.typography.fontSizeMd }}>
-        {children}
-      </div>
-    </div>
-  );
-};
-
-/** A list of fields, one under the other. */
-export const FieldList = ({ children }: { children: React.ReactNode }) => {
-  const { theme } = useDesignSystemTheme();
-  return <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>{children}</div>;
-};
-
 // ===== Tables =====
 
 /** Fixed column widths in px, one per kind of column, so the same kind lines up across tables and pages. */
@@ -334,6 +312,35 @@ export const getRowStyle = (selected: boolean, highlight: string) => ({
 export const TableBlock = ({ children }: { children: React.ReactNode }) => (
   <div css={{ minWidth: 0, overflowX: 'auto' }}>{children}</div>
 );
+
+// The titles line up with the name column of the lists above.
+const FIELD_COLUMNS = { title: getFixedColumn(COLUMN_WIDTHS.name), value: getFlexColumn() };
+
+/** One record as a table styled like the others, whose titles form the first column instead of a row. */
+export const FieldTable = ({ label, rows }: { label: string; rows: { title: string; value: React.ReactNode }[] }) => {
+  const { theme } = useDesignSystemTheme();
+  return (
+    <TableBlock>
+      {/* Without a title row, the first row needs the top rule a title row would draw. */}
+      <Table
+        aria-label={label}
+        css={{ minWidth: 560, minHeight: 0, borderTop: '1px solid var(--table-separator-color)' }}
+      >
+        {rows.map((row) => (
+          <TableRow key={row.title}>
+            <TableCell {...FIELD_COLUMNS.title} wrapContent={false}>
+              <Typography.Text bold>{row.title}</Typography.Text>
+            </TableCell>
+            {/* Unwrapped so that tags and identifiers fit; the body size is set here instead. */}
+            <TableCell {...FIELD_COLUMNS.value} wrapContent={false}>
+              <div css={{ minWidth: 0, fontSize: theme.typography.fontSizeMd }}>{row.value}</div>
+            </TableCell>
+          </TableRow>
+        ))}
+      </Table>
+    </TableBlock>
+  );
+};
 
 // ===== Icons =====
 // Paths of GitHub's Octicons (MIT license): download-16 and copy-16. The design-system Icon

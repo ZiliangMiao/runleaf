@@ -140,6 +140,9 @@ describe('ReleasesPage', () => {
     expect(await screen.findByRole('region', { name: 'Versions of deepdet' })).toBeInTheDocument();
     const version = await screen.findByRole('region', { name: 'deepdet v1.1' });
     expect(await within(version).findByLabelText('Files')).toBeInTheDocument();
+    // Section 2 already shows the changelog and release time; section 3 is only the files.
+    expect(within(version).queryByText('Changelog')).not.toBeInTheDocument();
+    expect(within(version).queryByText(/The zip holds/)).not.toBeInTheDocument();
   });
 
   test('lists releases, versions with their archive and files with their sources', async () => {
