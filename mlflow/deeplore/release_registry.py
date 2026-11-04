@@ -1,29 +1,33 @@
 """Releases: immutable versions of on-device file packages, stored in the tracking database.
 
 A release is a package of files published together for embedded devices, named
-by lowercase letters, digits and hyphens. It has no row of its own: its name
-exists once its first version does. Two tables live beside MLflow's own in the
-same database. They are created on first use and are NOT part of MLflow's
-Alembic history, so the schema revision MLflow verifies at startup is untouched.
+by lowercase letters, digits and hyphens. Its name exists once its first version
+does. Three tables live beside MLflow's own in the same database. They are
+created on first use and are NOT part of MLflow's Alembic history, so the schema
+revision MLflow verifies at startup is untouched.
 
 - ``deeplore_release_versions``: one row per released ``(name, version)``; the
   primary key keeps a version from being released twice.
 - ``deeplore_release_files``: one row per file of a version; the primary key
   ``(name, version, path)`` keeps a path from appearing twice in one version.
+- ``deeplore_releases``: the lifecycle state of a release, like
+  ``deeplore_datasets`` for datasets; a release without a row is not archived.
 
 A version and all its files are written in one transaction, so a version
-either has its complete file list or does not exist. Rows are never updated
-or deleted. The bytes live in the artifact store, not here.
+either has its complete file list or does not exist. Version and file rows are
+never updated or deleted; archiving only hides a release and stops new
+versions. The bytes live in the artifact store, not here.
 
 Sections:
 - Versions: the ``vMAJOR.MINOR`` numbering rule.
-- Tables: version and file records.
+- Tables: version, file and lifecycle records.
+- Lifecycle: archive and unarchive a release.
 - Registration: write one version with its files.
-- Queries: list releases and versions, read one version.
+- Queries: list releases and versions, read one release or version.
 
-Verb paradigm: ``parse_*`` / ``build_*`` are pure, ``register_*`` writes,
-``get_*`` returns one record or ``None``, ``list_*`` returns many; all return
-plain dicts.
+Verb paradigm: ``parse_*`` / ``build_*`` are pure, ``register_*`` and
+``update_*`` write, ``get_*`` returns one record or ``None``, ``list_*`` returns
+many; all return plain dicts.
 """
 
 from __future__ import annotations
@@ -35,11 +39,15 @@ from typing import TYPE_CHECKING, Any, Optional
 from weakref import WeakSet
 
 import sqlalchemy
-from sqlalchemy import BigInteger, Column, String, Text
+from sqlalchemy import BigInteger, Boolean, Column, String, Text
 from sqlalchemy.orm import declarative_base
 
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_ALREADY_EXISTS
+from mlflow.protos.databricks_pb2 import (
+    INVALID_PARAMETER_VALUE,
+    RESOURCE_ALREADY_EXISTS,
+    RESOURCE_DOES_NOT_EXIST,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -138,6 +146,25 @@ class SqlReleaseFile(_Base):
         return {"path": self.path, "md5": self.md5, "size": self.size, "source": self.source}
 
 
+class SqlReleaseEntry(_Base):
+    """The lifecycle state of one release, the counterpart of ``SqlDatasetEntry``.
+
+    Owns whether the release is archived; the row is created the first time it
+    is. It does not own versions, which are ``SqlReleaseVersion`` rows.
+    """
+
+    __tablename__ = "deeplore_releases"
+
+    name = Column(String(256), primary_key=True)
+    archived = Column(Boolean, nullable=False, default=False)
+    # Milliseconds since the epoch of the last archive or unarchive.
+    updated_at = Column(BigInteger, nullable=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the row as a JSON-ready dict."""
+        return {"name": self.name, "archived": bool(self.archived), "updated_at": self.updated_at}
+
+
 def _session(store: SqlAlchemyStore) -> Any:
     """Open a managed session, creating the tables once per engine."""
     with _initialization_lock:
@@ -158,11 +185,48 @@ def _find_latest_version(session: Session, name: str) -> Optional[SqlReleaseVers
     return max(rows, key=lambda row: parse_version(row.version), default=None)
 
 
-# ===== Registration =====
-
-
 def _invalid(message: str) -> MlflowException:
     return MlflowException(message, error_code=INVALID_PARAMETER_VALUE)
+
+
+def _is_archived(session: Session, name: str) -> bool:
+    entry = session.get(SqlReleaseEntry, name)
+    return bool(entry and entry.archived)
+
+
+# ===== Lifecycle =====
+
+
+def update_release_archived(store: SqlAlchemyStore, name: str, archived: bool) -> dict[str, Any]:
+    """Archive or unarchive a release; its versions and files are kept either way.
+
+    Args:
+        store: The tracking server's SQL store.
+        name: Release name.
+        archived: The new state.
+
+    Returns:
+        The release's lifecycle row.
+
+    Raises:
+        MlflowException: If the release has no version, or is already in that state.
+    """
+    with _session(store) as session:
+        if _find_latest_version(session, name) is None:
+            raise MlflowException(f"unknown release {name!r}", error_code=RESOURCE_DOES_NOT_EXIST)
+        if _is_archived(session, name) == archived:
+            raise _invalid(f"release {name!r} is {'already' if archived else 'not'} archived")
+        row = session.get(SqlReleaseEntry, name)
+        if row is None:
+            row = SqlReleaseEntry(name=name)
+            session.add(row)
+        row.archived = archived
+        row.updated_at = _now_ms()
+        session.flush()
+        return row.to_dict()
+
+
+# ===== Registration =====
 
 
 def _validate_files(files: list[dict[str, Any]]) -> None:
@@ -194,8 +258,9 @@ def register_release_version(
         The version row with its files, ordered by path.
 
     Raises:
-        MlflowException: If a field is invalid, the version is already
-            released, or it does not directly follow the latest version.
+        MlflowException: If a field is invalid, the release is archived, the
+            version is already released, or it does not directly follow the
+            latest version.
     """
     if not isinstance(name, str) or NAME_PATTERN.fullmatch(name) is None:
         raise _invalid("release name must hold only lowercase letters, digits and single hyphens")
@@ -211,6 +276,8 @@ def register_release_version(
         if store.engine.dialect.name == "sqlite":
             # Take the write lock before reading the latest version.
             session.execute(sqlalchemy.text("BEGIN IMMEDIATE"))
+        if _is_archived(session, name):
+            raise _invalid(f"release {name!r} is archived; unarchive it before releasing a version")
         if session.get(SqlReleaseVersion, (name, version)) is not None:
             raise MlflowException(
                 f"{name} {version} is already released; a released version cannot be changed",
@@ -242,9 +309,15 @@ def register_release_version(
 
 
 def list_releases(store: SqlAlchemyStore) -> list[dict[str, Any]]:
-    """Return every release with its latest version and version count, ordered by name."""
+    """Return every release, archived ones included, with its latest version, version count
+    and archived flag, ordered by name."""
     with _session(store) as session:
         rows = session.execute(sqlalchemy.select(SqlReleaseVersion)).scalars().all()
+        archived = {
+            entry.name
+            for entry in session.execute(sqlalchemy.select(SqlReleaseEntry)).scalars()
+            if entry.archived
+        }
         by_name: dict[str, list[SqlReleaseVersion]] = {}
         for row in rows:
             by_name.setdefault(row.name, []).append(row)
@@ -253,9 +326,17 @@ def list_releases(store: SqlAlchemyStore) -> list[dict[str, Any]]:
                 "name": name,
                 "latest": max(versions, key=lambda row: parse_version(row.version)).to_dict(),
                 "version_count": len(versions),
+                "archived": name in archived,
             }
             for name, versions in sorted(by_name.items())
         ]
+
+
+def get_release(store: SqlAlchemyStore, name: str) -> Optional[dict[str, Any]]:
+    """Return one release's lifecycle row, or ``None`` if it was never archived."""
+    with _session(store) as session:
+        row = session.get(SqlReleaseEntry, name)
+        return row.to_dict() if row is not None else None
 
 
 def list_release_versions(store: SqlAlchemyStore, name: str) -> list[dict[str, Any]]:

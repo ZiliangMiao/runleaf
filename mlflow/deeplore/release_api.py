@@ -2,11 +2,13 @@
 
 Endpoints, served under both ``/api/2.0/deeplore`` and ``/ajax-api/2.0/deeplore``:
 
-    GET  /releases                                       every release and its latest version
+    GET  /releases?include_archived=                     releases and their latest versions
     GET  /releases/<name>/versions                       versions of one release + next candidates
     GET  /releases/<name>/versions/<version>             one version, its files and its manifest
     GET  /releases/<name>/versions/<version>/file?path=  one file or the manifest, for preview
     POST /releases/<name>/versions                       publish a new version
+    POST /releases/<name>/archive                        archive a release, keeping its versions
+    POST /releases/<name>/unarchive                      undo an archive
     GET  /gitlab/repos                                   repositories the release account can read
     GET  /gitlab/commits?repo=                           recent commits of the default branch
     GET  /gitlab/tree?repo=&commit=&dir=                 one directory of a commit
@@ -24,6 +26,9 @@ artifact root, both download straight from the artifact server without login.
 The manifest's bytes are a pure function of the registered file rows
 (``build_manifest``), so a version's listing describes the stored manifest
 without reading it; changing its format would misdescribe published versions.
+
+Archiving, like archiving a dataset, hides a release from the default listing
+and stops new versions; its versions, files and download URLs stay as they are.
 
 Publishing runs inside the request: validate, fetch the new files and the ones
 kept from the latest version, merge, upload, then register the version with
@@ -98,6 +103,9 @@ GITLAB_URL_ENV_VAR = "DEEPLORE_GITLAB_URL"
 GITLAB_TOKEN_ENV_VAR = "DEEPLORE_GITLAB_TOKEN"
 RELEASES_DIR = "releases"
 MANIFEST_FILE = "manifest.json"
+# A release exists once released, so it is never "unreleased" like a dataset can be.
+STATUS_RELEASED = "released"
+STATUS_ARCHIVED = "archived"
 CHUNK_SIZE = 1024 * 1024
 TRANSFER_WORKERS = 8
 GITLAB_TIMEOUT_S = 60
@@ -595,6 +603,9 @@ def publish_release_version(
 
     with _lock_release(name), tempfile.TemporaryDirectory() as scratch:
         # Validate against the latest version, read under the lock.
+        entry = registry.get_release(store, name)
+        if entry and entry["archived"]:
+            raise _invalid(f"release {name!r} is archived; unarchive it before releasing a version")
         versions = registry.list_release_versions(store, name)
         latest = versions[0]["version"] if versions else None
         allowed = registry.build_next_versions(latest)
@@ -714,13 +725,22 @@ def build_version_response(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def handle_list_releases() -> Response:
-    """List every release with its latest version."""
-    releases = registry.list_releases(_get_store())
+    """List releases with their latest version, status and storage location.
+
+    Archived releases are listed only with ``?include_archived=true``.
+    """
+    include_archived = request.args.get("include_archived", "").lower() == "true"
     return jsonify(
         {
             "releases": [
-                {**release, "latest": build_version_response(release["latest"])}
-                for release in releases
+                {
+                    **release,
+                    "status": STATUS_ARCHIVED if release["archived"] else STATUS_RELEASED,
+                    "storage_url": build_release_url(release["name"]),
+                    "latest": build_version_response(release["latest"]),
+                }
+                for release in registry.list_releases(_get_store())
+                if include_archived or not release["archived"]
             ]
         }
     )
@@ -730,16 +750,29 @@ def handle_list_release_versions(name: str) -> Response:
     """List one release's versions, newest first, and the versions that may follow."""
     if registry.NAME_PATTERN.fullmatch(name) is None:
         raise _invalid("release name must hold only lowercase letters, digits and single hyphens")
-    versions = registry.list_release_versions(_get_store(), name)
+    store = _get_store()
+    versions = registry.list_release_versions(store, name)
+    entry = registry.get_release(store, name)
     return jsonify(
         {
             "name": name,
+            "archived": bool(entry and entry["archived"]),
             "versions": [build_version_response(version) for version in versions],
             "next_versions": registry.build_next_versions(
                 versions[0]["version"] if versions else None
             ),
         }
     )
+
+
+def handle_archive_release(name: str) -> Response:
+    """Archive a release: hide it and stop new versions, keeping every version and file."""
+    return jsonify({"release": registry.update_release_archived(_get_store(), name, True)})
+
+
+def handle_unarchive_release(name: str) -> Response:
+    """Undo an archive: list the release again and allow new versions."""
+    return jsonify({"release": registry.update_release_archived(_get_store(), name, False)})
 
 
 def handle_get_release_version(name: str, version: str) -> Response:
@@ -879,6 +912,8 @@ ROUTES: tuple[tuple[str, Callable[..., Response], str], ...] = (
     ("/releases/<name>/versions", handle_publish_release_version, "POST"),
     ("/releases/<name>/versions/<version>", handle_get_release_version, "GET"),
     ("/releases/<name>/versions/<version>/file", handle_get_release_file, "GET"),
+    ("/releases/<name>/archive", handle_archive_release, "POST"),
+    ("/releases/<name>/unarchive", handle_unarchive_release, "POST"),
     ("/gitlab/repos", handle_list_gitlab_repos, "GET"),
     ("/gitlab/commits", handle_list_gitlab_commits, "GET"),
     ("/gitlab/tree", handle_list_gitlab_tree, "GET"),
