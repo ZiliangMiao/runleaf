@@ -165,8 +165,9 @@ describe('ReleasesPage', () => {
   test('publishes the next version from kept, deleted and added files', async () => {
     jest.mocked(publishReleaseVersion).mockResolvedValue({ ...buildVersion('v1.2', 'New weights'), files: [] });
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Publish new version' }));
-    const form = await screen.findByRole('region', { name: 'Publish deepdet' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Release' }));
+    const form = await screen.findByRole('region', { name: 'Release form' });
+    expect(within(form).getByRole('heading', { name: 'Release a new version of deepdet' })).toBeInTheDocument();
     expect(await within(form).findByText('metadata_info.json')).toBeInTheDocument();
     expect(within(form).getByText('v1.2 (minor)')).toBeInTheDocument();
 
@@ -178,11 +179,11 @@ describe('ReleasesPage', () => {
     expect(within(form).getByRole('textbox', { name: 'Path of https://g/-/tree/c/group_hud' })).toHaveValue(
       'group_hud/',
     );
-    expect(within(form).getByRole('button', { name: 'Publish' })).toBeDisabled();
+    expect(within(form).getByRole('button', { name: 'Release' })).toBeDisabled();
 
     await userEvent.type(within(form).getByRole('textbox', { name: 'Changelog' }), 'New weights');
-    await userEvent.click(within(form).getByRole('button', { name: 'Publish' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Publish' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Release' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Release' }));
 
     await waitFor(() =>
       expect(publishReleaseVersion).toHaveBeenCalledWith(
@@ -196,25 +197,25 @@ describe('ReleasesPage', () => {
         ['metadata_info.json'],
       ),
     );
-    expect(await screen.findByText('Published deepdet v1.2.')).toBeInTheDocument();
+    expect(await screen.findByText('Released deepdet v1.2.')).toBeInTheDocument();
   });
 
   test('shows why the server refused a version', async () => {
     jest.mocked(publishReleaseVersion).mockRejectedValue(new Error('path(s) name both a file and a directory: a'));
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Publish new version' }));
-    const form = await screen.findByRole('region', { name: 'Publish deepdet' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Release' }));
+    const form = await screen.findByRole('region', { name: 'Release form' });
     await within(form).findByText('metadata_info.json');
     await userEvent.type(within(form).getByRole('textbox', { name: 'Changelog' }), 'Broken');
-    await userEvent.click(within(form).getByRole('button', { name: 'Publish' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Publish' }));
-    expect(await within(form).findByText('Publishing deepdet v1.2 failed')).toBeInTheDocument();
+    await userEvent.click(within(form).getByRole('button', { name: 'Release' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Release' }));
+    expect(await within(form).findByText('Releasing deepdet v1.2 failed')).toBeInTheDocument();
     expect(within(form).getByText('path(s) name both a file and a directory: a')).toBeInTheDocument();
   });
 
   test('a new release starts at v1.0 under a valid, unused name', async () => {
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'New release' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Create' }));
     const dialog = await screen.findByRole('dialog');
     const name = within(dialog).getByRole('textbox', { name: 'Name' });
     await userEvent.type(name, 'Deep_Det');
@@ -224,9 +225,10 @@ describe('ReleasesPage', () => {
     expect(within(dialog).getByText(/already exists/)).toBeInTheDocument();
     await userEvent.clear(name);
     await userEvent.type(name, 'taxon');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
 
-    const form = await screen.findByRole('region', { name: 'Publish taxon' });
+    const form = await screen.findByRole('region', { name: 'Release form' });
+    expect(within(form).getByRole('heading', { name: 'Release the first version of taxon' })).toBeInTheDocument();
     expect(await within(form).findByText('v1.0 (first release)')).toBeInTheDocument();
     expect(
       within(form).getByText('No files yet. Add files from an MLflow run or a GitLab commit.'),
@@ -237,7 +239,7 @@ describe('ReleasesPage', () => {
   test('explains an empty listing and a failed one', async () => {
     jest.mocked(fetchReleases).mockResolvedValueOnce([]);
     const { unmount } = renderPage();
-    expect(await screen.findByText('No releases yet. Create one with New release.')).toBeInTheDocument();
+    expect(await screen.findByText('No releases yet. Create one with Create.')).toBeInTheDocument();
     unmount();
 
     jest.mocked(fetchReleases).mockRejectedValueOnce(new Error('releases need a SQL backend store'));

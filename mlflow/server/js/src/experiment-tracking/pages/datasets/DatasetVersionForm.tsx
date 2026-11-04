@@ -1,22 +1,20 @@
 /**
- * Dataset release panel: shared labels, job progress, then the release form.
- * Text roles and layout come from DeeplorePageUi, shared with the Releases page.
- * Naming: start* triggers a job; get* reads a display value.
+ * Dataset version form: job progress, then the form that checks or releases a dataset version.
+ * Its layout, labels and actions mirror ReleaseVersionForm through DeeplorePageUi.
+ * Naming: start* triggers a job; handle* responds to interactions.
  */
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Alert, Button, Checkbox, Modal, Spinner, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import {
-  Alert,
-  Button,
-  Checkbox,
-  Input,
-  LegacySelect,
-  Modal,
-  Spinner,
-  Typography,
-  useDesignSystemTheme,
-} from '@databricks/design-system';
-import { BlockHeader, FieldLabel, Panel, getErrorMessage } from '../shared/DeeplorePageUi';
+  BlockHeader,
+  FieldLabel,
+  FormActions,
+  Panel,
+  VersionFields,
+  getErrorMessage,
+  getReleaseFormTitle,
+} from '../shared/DeeplorePageUi';
 import {
   DATASET_UNITS,
   fetchDatasetRelease,
@@ -24,12 +22,10 @@ import {
   isReleaseJobActive,
   startDatasetRelease,
   type DatasetSummary,
+  type ReleaseFinding,
   type ReleaseJob,
 } from './datasetsApi';
 
-// ===== Shared =====
-
-const BUMP_LABELS = ['patch', 'minor', 'major'];
 const POLL_INTERVAL_MS = 1500;
 
 // ===== Job progress =====
@@ -75,8 +71,16 @@ const ReleaseJobProgress = ({ job }: { job: ReleaseJob }) => {
 
 // ===== Form =====
 
-/** Check or release one dataset and follow the job the server runs for it. */
-export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetSummary; onReleased: () => void }) => {
+/** Check or release one dataset version and follow the job the server runs for it. */
+export const DatasetVersionForm = ({
+  dataset,
+  onReleased,
+  onCancel,
+}: {
+  dataset: DatasetSummary;
+  onReleased: (version: string, warnings: ReleaseFinding[]) => void;
+  onCancel: () => void;
+}) => {
   const { theme } = useDesignSystemTheme();
   const [version, setVersion] = useState(dataset.next_versions[0] ?? '');
   const [change, setChange] = useState('');
@@ -106,20 +110,18 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
   });
   const jobIsActive = isReleaseJobActive(job.data);
 
-  // A finished release changes the dataset's version, hashes and history.
-  const releasedJobId = job.data && !job.data.dry_run && job.data.status === 'succeeded' ? job.data.job_id : undefined;
+  // A finished release closes the form; its warnings travel with the notification.
+  const released = job.data && !job.data.dry_run && job.data.status === 'succeeded' ? job.data : undefined;
   const notifiedJobId = useRef<string>();
   useEffect(() => {
-    if (releasedJobId && notifiedJobId.current !== releasedJobId) {
-      notifiedJobId.current = releasedJobId;
-      // The description belongs to the version just released here, not to the next one.
-      if (releasedJobId === jobId) {
-        setChange('');
-        setDeletions([]);
-      }
-      onReleased();
+    if (released && notifiedJobId.current !== released.job_id) {
+      notifiedJobId.current = released.job_id;
+      onReleased(
+        released.version,
+        released.findings.filter((finding) => finding.level === 'warning'),
+      );
     }
-  }, [releasedJobId, jobId, onReleased]);
+  }, [released, onReleased]);
 
   // The valid successors change once a release lands.
   const nextVersions = dataset.next_versions;
@@ -159,7 +161,7 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
   };
   const disabled =
     submitting || jobIsActive || !version || !change.trim() || !dataset.repo || Boolean(unfinishedVersion);
-  const formHint = !dataset.repo
+  const status = !dataset.repo
     ? 'A local repository is required to check or release this dataset.'
     : unfinishedVersion
     ? 'The previous release must be registered before the next one can start.'
@@ -168,87 +170,71 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
     : jobIsActive
     ? 'A job is running. Wait for it to finish before starting another.'
     : !change.trim()
-    ? 'Enter a change description to enable checks and release.'
+    ? 'Describe the change to enable checks and releasing.'
     : 'Check validates the dataset without changing it. Release asks for confirmation.';
 
   return (
-    <section
-      aria-label="Release dataset version"
-      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, minWidth: 0 }}
-    >
-      <Panel label="Release a new version">
-        <BlockHeader title="Release a new version" />
-        <div css={{ display: 'flex', gap: theme.spacing.md, alignItems: 'end' }}>
-          <div css={{ flex: '0 0 200px', display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
-            <FieldLabel htmlFor="dataset-release-version">New version</FieldLabel>
-            <LegacySelect
-              id="dataset-release-version"
-              aria-label="New version"
-              aria-describedby="dataset-release-hint"
-              value={version}
-              onChange={(value: string) => setVersion(value)}
-              options={nextVersions.map((next, index) => ({
-                value: next,
-                label: `${next} (${nextVersions.length === 1 ? 'first release' : BUMP_LABELS[index]})`,
-              }))}
-              css={{ width: '100%' }}
-            />
-          </div>
-          <div css={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
-            <FieldLabel htmlFor="dataset-release-change">Change description</FieldLabel>
-            <Input
-              id="dataset-release-change"
-              componentId="mlflow.datasets.release.change"
-              aria-label="Change description"
-              aria-describedby="dataset-release-hint"
-              placeholder="One line that says what changed in this version"
-              value={change}
-              onChange={(event) => setChange(event.target.value)}
-            />
-          </div>
-          <div css={{ display: 'flex', gap: theme.spacing.sm, flexShrink: 0 }}>
-            <Button componentId="mlflow.datasets.release.check" disabled={disabled} onClick={() => startJob(true)}>
-              Check
-            </Button>
-            <Button
-              componentId="mlflow.datasets.release.release"
-              type="primary"
-              disabled={disabled}
-              onClick={() => setConfirming(true)}
+    <Panel label="Release form">
+      <BlockHeader title={getReleaseFormTitle(dataset.name, !dataset.latest_release)} />
+      <Typography.Hint>
+        The server checks the dataset, then commits, tags, pushes and registers the version. A released version is never
+        changed; a mistake is fixed by releasing the next version.
+      </Typography.Hint>
+      <VersionFields
+        page="datasets"
+        nextVersions={nextVersions}
+        version={version || undefined}
+        onVersionChange={setVersion}
+        changelog={change}
+        onChangelogChange={setChange}
+        multiline={false}
+        placeholder="One line that says what changed in this version"
+        disabled={Boolean(unfinishedVersion) || jobIsActive}
+        describedBy="datasets-release-status"
+      />
+      {missingUnits.length > 0 && !unfinishedVersion && (
+        <div
+          aria-label="Deletion list"
+          css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.md }}
+        >
+          <FieldLabel>Delete with this release</FieldLabel>
+          {missingUnits.map((unit) => (
+            <Checkbox
+              key={unit}
+              componentId="mlflow.datasets.release.deletion"
+              isChecked={deletions.includes(unit)}
+              onChange={(checked) =>
+                setDeletions((current) =>
+                  checked
+                    ? [...current.filter((listed) => listed !== unit), unit]
+                    : current.filter((listed) => listed !== unit),
+                )
+              }
             >
-              Release
-            </Button>
-          </div>
+              {unit}
+            </Checkbox>
+          ))}
+          <Typography.Hint>
+            A missing directory that is not listed fails the check. Deleting a split needs a major version.
+          </Typography.Hint>
         </div>
-        {missingUnits.length > 0 && !unfinishedVersion && (
-          <div
-            aria-label="Deletion list"
-            css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.md }}
-          >
-            <FieldLabel>Delete with this release</FieldLabel>
-            {missingUnits.map((unit) => (
-              <Checkbox
-                key={unit}
-                componentId="mlflow.datasets.release.deletion"
-                isChecked={deletions.includes(unit)}
-                onChange={(checked) =>
-                  setDeletions((current) =>
-                    checked
-                      ? [...current.filter((listed) => listed !== unit), unit]
-                      : current.filter((listed) => listed !== unit),
-                  )
-                }
-              >
-                {unit}
-              </Checkbox>
-            ))}
-            <Typography.Hint>
-              A missing directory that is not listed fails the check. Deleting a split needs a major version.
-            </Typography.Hint>
-          </div>
-        )}
-        <Typography.Hint id="dataset-release-hint">{formHint}</Typography.Hint>
-      </Panel>
+      )}
+      <FormActions status={status} statusId="datasets-release-status">
+        <Button
+          componentId="mlflow.datasets.release.submit"
+          type="primary"
+          disabled={disabled}
+          onClick={() => setConfirming(true)}
+        >
+          Release
+        </Button>
+        <Button componentId="mlflow.datasets.release.check" disabled={disabled} onClick={() => startJob(true)}>
+          Check
+        </Button>
+        <Button componentId="mlflow.datasets.release.cancel" onClick={onCancel}>
+          Cancel
+        </Button>
+      </FormActions>
       {unfinishedVersion && (
         <Alert
           componentId="mlflow.datasets.release.unfinished"
@@ -317,8 +303,8 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
           </code>
           , pushes the data and the git branch, and registers the version. A pushed tag is not taken back.
         </p>
-        <p>Change: {change.trim()}</p>
+        <p>Changelog: {change.trim()}</p>
       </Modal>
-    </section>
+    </Panel>
   );
 };

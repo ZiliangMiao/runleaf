@@ -1,8 +1,8 @@
 /**
- * Releases page: downloads, release list, version list, file list and preview, release creation, release
- * details, then page state.
+ * Releases page: downloads, release list, file list and preview, release creation, release details, then
+ * page state.
  * A release is a package of files for embedded devices; each version is immutable and downloads as one zip.
- * Text roles, column widths and icon buttons come from DeeplorePageUi, shared with the Datasets page.
+ * Its layout, labels and actions mirror the Datasets page through DeeplorePageUi.
  * Naming: handle* responds to interactions; get* derives a display value.
  */
 import { useState } from 'react';
@@ -37,17 +37,19 @@ import {
   ExternalLink,
   Field,
   FieldLabel,
+  FieldList,
   Identifier,
   KeyButton,
   Numeric,
   TableBlock,
   Timestamp,
+  VersionsTable,
   getErrorMessage,
   getFixedColumn,
   getFlexColumn,
   getRowStyle,
 } from '../shared/DeeplorePageUi';
-import { ReleasePublishPanel } from './ReleasePublishPanel';
+import { ReleaseVersionForm } from './ReleaseVersionForm';
 import {
   RELEASE_NAME_PATTERN,
   fetchReleaseVersion,
@@ -80,6 +82,7 @@ const DownloadActions = ({ url, what }: { url: string | null; what: string }) =>
 
 // ===== Release list =====
 
+// The last three columns line up with the Datasets list and with the versions table.
 const RELEASE_COLUMNS = {
   name: getFlexColumn(),
   version: getFixedColumn(COLUMN_WIDTHS.version),
@@ -136,71 +139,6 @@ const ReleasesTable = ({
             </TableCell>
             <TableCell {...RELEASE_COLUMNS.count}>
               <Numeric>{release.version_count}</Numeric>
-            </TableCell>
-          </TableRow>
-        ))}
-      </Table>
-    </TableBlock>
-  );
-};
-
-// ===== Version list =====
-
-// Release time and the last column line up with the release list above.
-const VERSION_COLUMNS = {
-  version: getFixedColumn(COLUMN_WIDTHS.version),
-  changelog: getFlexColumn(),
-  time: getFixedColumn(COLUMN_WIDTHS.time),
-  archive: getFixedColumn(COLUMN_WIDTHS.end, 'right'),
-};
-
-const ReleaseVersionsTable = ({
-  versions,
-  selectedVersion,
-  onSelect,
-}: {
-  versions: ReleaseVersion[];
-  selectedVersion?: string;
-  onSelect: (version: string) => void;
-}) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <TableBlock>
-      <Table aria-label="Versions" css={{ minWidth: 560 }}>
-        <TableRow isHeader>
-          <TableHeader componentId="mlflow.releases.versions.version" {...VERSION_COLUMNS.version}>
-            Version
-          </TableHeader>
-          <TableHeader componentId="mlflow.releases.versions.changelog" {...VERSION_COLUMNS.changelog}>
-            Changelog
-          </TableHeader>
-          <TableHeader componentId="mlflow.releases.versions.time" {...VERSION_COLUMNS.time}>
-            Release time
-          </TableHeader>
-          <TableHeader componentId="mlflow.releases.versions.archive" {...VERSION_COLUMNS.archive}>
-            Zip
-          </TableHeader>
-        </TableRow>
-        {versions.map((version) => (
-          <TableRow
-            key={version.version}
-            onClick={() => onSelect(version.version)}
-            css={getRowStyle(version.version === selectedVersion, theme.colors.actionDefaultBackgroundHover)}
-          >
-            <TableCell {...VERSION_COLUMNS.version}>
-              <KeyButton
-                componentId="mlflow.releases.versions.select"
-                label={version.version}
-                selected={version.version === selectedVersion}
-                onSelect={() => onSelect(version.version)}
-              />
-            </TableCell>
-            <TableCell {...VERSION_COLUMNS.changelog}>{version.changelog}</TableCell>
-            <TableCell {...VERSION_COLUMNS.time}>
-              <Timestamp ms={version.release_time} />
-            </TableCell>
-            <TableCell {...VERSION_COLUMNS.archive}>
-              <DownloadActions url={version.download_url} what={`${version.name}-${version.version}.zip`} />
             </TableCell>
           </TableRow>
         ))}
@@ -319,7 +257,7 @@ const ReleaseFilePreview = ({ version, file }: { version: ReleaseVersion; file: 
 
 // ===== Release creation =====
 
-/** Name a new release; its first version is then published through the form. */
+/** Name a new release; the release form then releases its first version. */
 const ReleaseCreateModal = ({
   existing,
   onClose,
@@ -336,14 +274,14 @@ const ReleaseCreateModal = ({
     : !RELEASE_NAME_PATTERN.test(name)
     ? 'Use lowercase letters and digits, joined by single hyphens.'
     : existing.has(name)
-    ? `Release ${name} already exists; publish a new version of it instead.`
+    ? `Release ${name} already exists; release a new version of it instead.`
     : undefined;
   return (
     <Modal
       componentId="mlflow.releases.create"
       visible
-      title="New release"
-      okText="Continue"
+      title="Create release"
+      okText="Create"
       cancelText="Cancel"
       okButtonProps={{ disabled: !name || Boolean(error) }}
       onCancel={onClose}
@@ -351,8 +289,8 @@ const ReleaseCreateModal = ({
     >
       <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
         <Typography.Hint>
-          A release is a package of files published together, for example one on-device model with its metadata. The
-          name is permanent; the release exists once its v1.0 is published.
+          A release is a package of files released together, for example one on-device model with its metadata. The name
+          is permanent; the release exists once its first version is released.
         </Typography.Hint>
         <FieldLabel htmlFor="release-create-name">Name</FieldLabel>
         <Input
@@ -375,18 +313,22 @@ const ReleaseCreateModal = ({
 
 const ReleaseDetails = ({
   name,
+  releasing,
   selectedVersion,
   selectedPath,
+  onReleasingChange,
+  onReleased,
   onVersionSelected,
   onFileSelected,
-  onPublish,
 }: {
   name: string;
+  releasing: boolean;
   selectedVersion?: string;
   selectedPath?: string;
+  onReleasingChange: (releasing: boolean) => void;
+  onReleased: (version: ReleaseVersion) => void;
   onVersionSelected: (version: string) => void;
   onFileSelected: (version: string, path: string) => void;
-  onPublish: () => void;
 }) => {
   const { theme } = useDesignSystemTheme();
   const listing = useQuery(['deeplore-release-versions', name], () => fetchReleaseVersions(name), QUERY_OPTIONS);
@@ -397,7 +339,7 @@ const ReleaseDetails = ({
   const detail = useQuery(
     ['deeplore-release-version', name, shownVersion],
     () => fetchReleaseVersion(name, shownVersion as string),
-    { ...QUERY_OPTIONS, enabled: Boolean(shownVersion) },
+    { ...QUERY_OPTIONS, enabled: Boolean(shownVersion) && !releasing },
   );
   const manifest = detail.data?.manifest;
   const files: ListedFile[] = [...(manifest ? [manifest] : []), ...(detail.data?.files ?? [])];
@@ -412,65 +354,84 @@ const ReleaseDetails = ({
         title={name}
         actions={
           <Button
-            componentId="mlflow.releases.publish.open"
+            componentId="mlflow.releases.release.open"
             type="primary"
-            disabled={!listing.data}
-            onClick={onPublish}
+            disabled={releasing || !listing.data}
+            onClick={() => onReleasingChange(true)}
           >
-            Publish new version
+            Release
           </Button>
         }
       />
-      <BlockHeader title="Versions" />
-      {listing.error ? (
-        <Alert
-          componentId="mlflow.releases.versions.error"
-          type="error"
-          closable={false}
-          message="Unable to load versions"
-          description={getErrorMessage(listing.error)}
-        />
-      ) : listing.isLoading ? (
-        <div role="status">
-          <Spinner size="small" /> Loading versions...
-        </div>
+      {releasing ? (
+        <ReleaseVersionForm name={name} onReleased={onReleased} onCancel={() => onReleasingChange(false)} />
       ) : (
-        <ReleaseVersionsTable versions={versions} selectedVersion={shownVersion} onSelect={onVersionSelected} />
-      )}
-      {shownVersion && (
         <>
-          <BlockHeader title={`Files of ${name} ${shownVersion}`} />
-          {detail.error ? (
+          <BlockHeader title="Versions" />
+          {listing.error ? (
             <Alert
-              componentId="mlflow.releases.files.error"
+              componentId="mlflow.releases.versions.error"
               type="error"
               closable={false}
-              message="Unable to load files"
-              description={getErrorMessage(detail.error)}
+              message="Unable to load versions"
+              description={getErrorMessage(listing.error)}
             />
-          ) : detail.isLoading || !detail.data ? (
+          ) : listing.isLoading ? (
             <div role="status">
-              <Spinner size="small" /> Loading files...
+              <Spinner size="small" /> Loading versions...
             </div>
           ) : (
-            <>
-              <Field label="Changelog">
-                <span css={{ whiteSpace: 'pre-wrap' }}>{detail.data.changelog}</span>
-              </Field>
-              <Typography.Hint>
-                The zip holds these files under {name}/{shownVersion}/. Select a file to preview it.
-              </Typography.Hint>
-              <ReleaseFilesTable
-                files={files}
-                selectedPath={selectedFile?.path}
-                onSelect={(path) => onFileSelected(shownVersion, path)}
-              />
-            </>
+            <VersionsTable
+              rows={versions.map((version) => ({
+                version: version.version,
+                changelog: version.changelog,
+                time: version.release_time,
+                end: <DownloadActions url={version.download_url} what={`${version.name}-${version.version}.zip`} />,
+              }))}
+              endTitle="Zip"
+              selectedVersion={shownVersion}
+              onSelect={onVersionSelected}
+            />
           )}
-          {detail.data && selectedFile && (
+          {shownVersion && (
             <>
-              <BlockHeader title={`Preview of ${selectedFile.path}`} />
-              <ReleaseFilePreview version={detail.data} file={selectedFile} />
+              <BlockHeader title={`${name} ${shownVersion}`} />
+              {detail.error ? (
+                <Alert
+                  componentId="mlflow.releases.files.error"
+                  type="error"
+                  closable={false}
+                  message="Unable to load the version"
+                  description={getErrorMessage(detail.error)}
+                />
+              ) : detail.isLoading || !detail.data ? (
+                <div role="status">
+                  <Spinner size="small" /> Loading the version...
+                </div>
+              ) : (
+                <>
+                  <FieldList>
+                    <Field label="Changelog">
+                      <span css={{ whiteSpace: 'pre-wrap' }}>{detail.data.changelog}</span>
+                    </Field>
+                  </FieldList>
+                  <BlockHeader title="Files" />
+                  <Typography.Hint>
+                    The zip holds these files under {name}/{shownVersion}/. Select a file to preview it.
+                  </Typography.Hint>
+                  <ReleaseFilesTable
+                    files={files}
+                    selectedPath={selectedFile?.path}
+                    onSelect={(path) => onFileSelected(shownVersion, path)}
+                  />
+                </>
+              )}
+              {detail.data && selectedFile && (
+                <>
+                  <BlockHeader title={`Preview of ${selectedFile.path}`} />
+                  <ReleaseFilePreview version={detail.data} file={selectedFile} />
+                </>
+              )}
             </>
           )}
         </>
@@ -481,32 +442,32 @@ const ReleaseDetails = ({
 
 // ===== Page =====
 
-/** List releases, their versions and files, and publish new versions. */
+/** List releases, their versions and files, and release new versions. */
 const ReleasesPage = () => {
   const queryClient = useQueryClient();
   const [notifications, notificationHolder] = useLegacyNotification();
   const [searchParams, setSearchParams] = useSearchParams();
   const [creating, setCreating] = useState(false);
-  const [publishingName, setPublishingName] = useState<string>();
+  const [releasingName, setReleasingName] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
   const releases = useQuery(['deeplore-releases'], fetchReleases, QUERY_OPTIONS);
   const listed = releases.data ?? [];
-  const selectedName = searchParams.get('name') ?? listed[0]?.name;
-  const selected = listed.find((release) => release.name === selectedName);
+  // A release being created has no row yet; its form shows until its first version is released.
+  const selectedName = releasingName ?? searchParams.get('name') ?? listed[0]?.name;
 
   const handleSelected = (params: { name: string; version?: string; file?: string }) => {
-    setPublishingName(undefined);
+    setReleasingName(undefined);
     setSearchParams(Object.fromEntries(Object.entries(params).filter(([, value]) => value)) as Record<string, string>);
   };
-  const handlePublished = async (version: ReleaseVersion) => {
-    setPublishingName(undefined);
+  const handleReleased = async (version: ReleaseVersion) => {
+    setReleasingName(undefined);
     await Promise.all([
       queryClient.invalidateQueries(['deeplore-releases']),
       queryClient.invalidateQueries(['deeplore-release-versions', version.name]),
     ]);
     setSearchParams({ name: version.name, version: version.version });
     // A notification, unlike an inline alert, does not push the page down.
-    notifications.success({ message: `Published ${version.name} ${version.version}.` });
+    notifications.success({ message: `Released ${version.name} ${version.version}.` });
   };
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -535,7 +496,7 @@ const ReleasesPage = () => {
               disabled={!releases.data}
               onClick={() => setCreating(true)}
             >
-              New release
+              Create
             </Button>
             <Button
               componentId="mlflow.releases.refresh"
@@ -553,7 +514,7 @@ const ReleasesPage = () => {
           onClose={() => setCreating(false)}
           onCreate={(name) => {
             setCreating(false);
-            setPublishingName(name);
+            setReleasingName(name);
           }}
         />
       )}
@@ -575,32 +536,25 @@ const ReleasesPage = () => {
           {listed.length > 0 ? (
             <ReleasesTable
               releases={listed}
-              selectedName={publishingName ?? selected?.name}
+              selectedName={selectedName}
               onSelect={(name) => handleSelected({ name })}
             />
           ) : (
-            <Typography.Hint>No releases yet. Create one with New release.</Typography.Hint>
+            <Typography.Hint>No releases yet. Create one with Create.</Typography.Hint>
           )}
           <Spacer shrinks={false} />
-          {publishingName ? (
-            <ReleasePublishPanel
-              key={publishingName}
-              name={publishingName}
-              onPublished={handlePublished}
-              onCancel={() => setPublishingName(undefined)}
+          {selectedName && (
+            <ReleaseDetails
+              key={selectedName}
+              name={selectedName}
+              releasing={releasingName === selectedName}
+              selectedVersion={searchParams.get('version') ?? undefined}
+              selectedPath={searchParams.get('file') ?? undefined}
+              onReleasingChange={(releasing) => setReleasingName(releasing ? selectedName : undefined)}
+              onReleased={handleReleased}
+              onVersionSelected={(version) => handleSelected({ name: selectedName, version })}
+              onFileSelected={(version, file) => handleSelected({ name: selectedName, version, file })}
             />
-          ) : (
-            selected && (
-              <ReleaseDetails
-                key={selected.name}
-                name={selected.name}
-                selectedVersion={searchParams.get('version') ?? undefined}
-                selectedPath={searchParams.get('file') ?? undefined}
-                onVersionSelected={(version) => handleSelected({ name: selected.name, version })}
-                onFileSelected={(version, file) => handleSelected({ name: selected.name, version, file })}
-                onPublish={() => setPublishingName(selected.name)}
-              />
-            )
           )}
           <Spacer shrinks={false} />
         </>

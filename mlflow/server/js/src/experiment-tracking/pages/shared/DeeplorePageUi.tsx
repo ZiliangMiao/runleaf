@@ -1,6 +1,6 @@
 /**
- * Deeplore page UI shared by the Datasets and Releases pages, so that both read alike and keep their layout
- * whatever strings they show.
+ * Deeplore page UI shared by the Datasets and Releases pages, so that both read alike, work alike and keep
+ * their layout whatever strings they show.
  *
  * Text roles: every text takes exactly one role, and size, weight and color carry only these meanings.
  *
@@ -8,7 +8,7 @@
  * | ------------ | --------- | ------- | --------- | ----------------------------------------------------------- |
  * | page title   | Header    | bold    | primary   | the page                                                    |
  * | entity title | lg (18)   | bold    | primary   | the selected dataset or release                             |
- * | block title  | md (13)   | bold    | primary   | one panel, table or form                                    |
+ * | block title  | md (13)   | bold    | primary   | one panel, table, form or version                           |
  * | column title | md        | bold    | primary   | a table column                                              |
  * | body         | md        | regular | primary   | a value                                                     |
  * | key          | md        | regular | link      | clickable: selects a row, or opens a URL in a new tab       |
@@ -21,17 +21,40 @@
  * Tags: lime = present, released or added; default = absent, unreleased or kept; coral = removed by the new
  * version, whose path is also struck through; charcoal = archived.
  *
+ * Actions: one label per kind of action, in the same place on both pages.
+ *
+ * | Label   | Where                                      | Does                                       |
+ * | ------- | ------------------------------------------ | ------------------------------------------ |
+ * | Create  | page header, primary; its dialog           | starts a new dataset or release            |
+ * | Refresh | page header                                | reloads the page                           |
+ * | Release | entity header, primary; form; confirmation | opens the release form, then releases      |
+ * | Check   | dataset release form                       | validates a dataset without releasing it   |
+ * | Cancel  | form footer and dialogs                    | leaves without changing anything           |
+ *
+ * Buttons outside tables take the default size; inside a table row they are small icon buttons.
+ *
+ * Entity layout: the entity header (title, Release, lifecycle actions); the versions table, newest first;
+ * then the selected version as a block titled "<name> <version>", with its fields and content. Release
+ * replaces the versions with the release form until the version is released or the form is cancelled.
+ *
  * Fixed layout: a table has fixed-width columns (one width per kind of column, shared across tables) and
  * flexible ones with a zero basis, so no string moves a column. A cell holds one line, centred vertically,
- * and shows its full text on hover (only a changelog table, where changes are read in full, wraps); times, sizes, counts and versions use tabular digits, sizes and counts
- * align right. Actions sit at the right end of their header or row, as icon buttons in tables.
+ * and shows its full text on hover; the selected version's fields show it in full. Times, sizes, counts
+ * and versions use tabular digits, sizes and counts align right, and the last three columns of every list
+ * of versions (version, release time, last column) line up across tables and pages.
  *
- * Sections: errors, text roles, headers, tables, icons, icon buttons.
+ * Sections: errors, text roles, headers, tables, icons, icon buttons, versions, release forms.
  * Naming: get* derives a value; components are named after their role.
  */
 import {
   Button,
   Icon,
+  Input,
+  LegacySelect,
+  Table,
+  TableCell,
+  TableHeader,
+  TableRow,
   Typography,
   useDesignSystemTheme,
   type ButtonProps,
@@ -206,6 +229,12 @@ export const Field = ({ label, children }: { label: string; children: React.Reac
   );
 };
 
+/** A list of fields, one under the other. */
+export const FieldList = ({ children }: { children: React.ReactNode }) => {
+  const { theme } = useDesignSystemTheme();
+  return <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>{children}</div>;
+};
+
 /** A bordered panel holding one block: its header, then its content. */
 export const Panel = ({ label, children }: { label: string; children: React.ReactNode }) => {
   const { theme } = useDesignSystemTheme();
@@ -237,7 +266,7 @@ export const COLUMN_WIDTHS = {
   size: 96,
   md5: 288,
   units: 400,
-  // The last column of a table: its actions or a count, so the columns before it line up.
+  // The last column of a table: its actions, a count or a short name, so the columns before it line up.
   end: 96,
 } as const;
 
@@ -332,3 +361,189 @@ export const CopyIconButton = ({ url, what }: { url: string; what: string }) => 
     />
   </span>
 );
+
+// ===== Versions =====
+
+/** One row of a versions table. */
+export interface VersionRow {
+  version: string;
+  changelog: string | null;
+  // The release time, or a hint saying why there is none.
+  time: number | string;
+  // The page's last column: the zip of a release version, who released a dataset version.
+  end?: React.ReactNode;
+}
+
+const VERSION_COLUMNS = {
+  version: getFixedColumn(COLUMN_WIDTHS.version),
+  changelog: getFlexColumn(),
+  time: getFixedColumn(COLUMN_WIDTHS.time),
+  end: getFixedColumn(COLUMN_WIDTHS.end, 'right'),
+};
+
+/** The versions of one entity, newest first; selecting a row shows that version below the table. */
+export const VersionsTable = ({
+  rows,
+  endTitle,
+  selectedVersion,
+  onSelect,
+}: {
+  rows: VersionRow[];
+  endTitle: string;
+  selectedVersion?: string;
+  onSelect: (version: string) => void;
+}) => {
+  const { theme } = useDesignSystemTheme();
+  return (
+    <TableBlock>
+      <Table aria-label="Versions" css={{ minWidth: 560 }}>
+        <TableRow isHeader>
+          <TableHeader componentId="mlflow.deeplore.versions.version" {...VERSION_COLUMNS.version}>
+            Version
+          </TableHeader>
+          <TableHeader componentId="mlflow.deeplore.versions.changelog" {...VERSION_COLUMNS.changelog}>
+            Changelog
+          </TableHeader>
+          <TableHeader componentId="mlflow.deeplore.versions.time" {...VERSION_COLUMNS.time}>
+            Release time
+          </TableHeader>
+          <TableHeader componentId="mlflow.deeplore.versions.end" {...VERSION_COLUMNS.end}>
+            {endTitle}
+          </TableHeader>
+        </TableRow>
+        {rows.map((row) => (
+          <TableRow
+            key={row.version}
+            onClick={() => onSelect(row.version)}
+            css={getRowStyle(row.version === selectedVersion, theme.colors.actionDefaultBackgroundHover)}
+          >
+            <TableCell {...VERSION_COLUMNS.version}>
+              <KeyButton
+                componentId="mlflow.deeplore.versions.select"
+                label={row.version}
+                selected={row.version === selectedVersion}
+                onSelect={() => onSelect(row.version)}
+              />
+            </TableCell>
+            <TableCell {...VERSION_COLUMNS.changelog}>
+              {row.changelog ?? <Typography.Hint>No change recorded</Typography.Hint>}
+            </TableCell>
+            <TableCell {...VERSION_COLUMNS.time}>
+              {typeof row.time === 'number' ? (
+                <Timestamp ms={row.time} />
+              ) : (
+                <Typography.Hint>{row.time}</Typography.Hint>
+              )}
+            </TableCell>
+            {/* Unwrapped so that buttons fit; the body size is set here instead of by the table's text. */}
+            <TableCell {...VERSION_COLUMNS.end} wrapContent={false}>
+              <div css={{ ...ONE_LINE, fontSize: theme.typography.fontSizeMd }}>{row.end}</div>
+            </TableCell>
+          </TableRow>
+        ))}
+      </Table>
+    </TableBlock>
+  );
+};
+
+// ===== Release forms =====
+
+// The bumps that the candidates of a dataset (three) or a release (two) stand for, in order.
+const BUMPS = ['patch', 'minor', 'major'];
+
+/** Title of a release form: its first version, or a new one. */
+export const getReleaseFormTitle = (name: string, first: boolean) =>
+  first ? `Release the first version of ${name}` : `Release a new version of ${name}`;
+
+/** Options of the version select: each candidate with the bump it stands for. */
+export const getVersionOptions = (nextVersions: string[]) =>
+  nextVersions.map((next, index) => ({
+    value: next,
+    label: `${next} (${nextVersions.length === 1 ? 'first release' : BUMPS.slice(-nextVersions.length)[index]})`,
+  }));
+
+/**
+ * The version select and the changelog every release form starts with. A dataset change is one line, so
+ * its input is single-line; a release changelog may span lines.
+ */
+export const VersionFields = ({
+  page,
+  nextVersions,
+  version,
+  onVersionChange,
+  changelog,
+  onChangelogChange,
+  multiline,
+  placeholder,
+  disabled,
+  describedBy,
+}: {
+  page: 'datasets' | 'releases';
+  nextVersions: string[];
+  version?: string;
+  onVersionChange: (version: string) => void;
+  changelog: string;
+  onChangelogChange: (changelog: string) => void;
+  multiline: boolean;
+  placeholder: string;
+  disabled?: boolean;
+  describedBy?: string;
+}) => {
+  const { theme } = useDesignSystemTheme();
+  const column = { display: 'flex', flexDirection: 'column', gap: theme.spacing.xs } as const;
+  const inputProps = {
+    id: `${page}-release-changelog`,
+    componentId: `mlflow.${page}.release.changelog`,
+    'aria-label': 'Changelog',
+    'aria-describedby': describedBy,
+    placeholder,
+    disabled,
+    value: changelog,
+  };
+  return (
+    <div css={{ display: 'flex', gap: theme.spacing.md, alignItems: 'start' }}>
+      <div css={{ ...column, flex: '0 0 200px' }}>
+        <FieldLabel htmlFor={`${page}-release-version`}>Version</FieldLabel>
+        <LegacySelect
+          id={`${page}-release-version`}
+          aria-label="Version"
+          aria-describedby={describedBy}
+          value={version}
+          options={getVersionOptions(nextVersions)}
+          onChange={(value: string) => onVersionChange(value)}
+          disabled={disabled}
+          css={{ width: '100%' }}
+        />
+      </div>
+      <div css={{ ...column, flex: '1 1 0', minWidth: 0 }}>
+        <FieldLabel htmlFor={`${page}-release-changelog`}>Changelog</FieldLabel>
+        {multiline ? (
+          <Input.TextArea {...inputProps} rows={3} onChange={(event) => onChangelogChange(event.target.value)} />
+        ) : (
+          <Input {...inputProps} onChange={(event) => onChangelogChange(event.target.value)} />
+        )}
+      </div>
+    </div>
+  );
+};
+
+/** The footer of a form: its buttons, primary first, then one line of status that keeps its place. */
+export const FormActions = ({
+  children,
+  status,
+  statusId,
+}: {
+  children: React.ReactNode;
+  status?: string;
+  statusId?: string;
+}) => {
+  const { theme } = useDesignSystemTheme();
+  return (
+    <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm, minHeight: 32 }}>
+      {children}
+      <span role="status" css={{ marginLeft: theme.spacing.sm, minWidth: 0 }}>
+        <Typography.Hint id={statusId}>{status}</Typography.Hint>
+      </span>
+    </div>
+  );
+};

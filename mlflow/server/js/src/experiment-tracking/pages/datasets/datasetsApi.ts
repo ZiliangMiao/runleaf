@@ -1,7 +1,8 @@
 /**
  * Dataset API: response types, then requests to the Deeplore dataset endpoints.
  * Naming: fetch* reads the tracking server; start* triggers a server-side job;
- * create*, delete*, archive* and unarchive* change a dataset's registration.
+ * create*, delete*, archive* and unarchive* change a dataset's registration;
+ * get* and compare* derive values in memory.
  */
 import { deleteJson, getJson, postJson } from '../../../common/utils/FetchUtils';
 
@@ -50,6 +51,7 @@ export interface DatasetSummary {
   unfinished_version: string | null;
   error: string | null;
   latest_release: DatasetVersion | null;
+  release_count: number;
 }
 
 export type ReleaseJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';
@@ -144,6 +146,19 @@ export const startDatasetRelease = (
     deletions,
     dry_run: dryRun,
   }).then((response) => response.job);
+
+/** Order versions newest first: vMAJOR.MINOR.PATCH compared numerically, other names last. */
+export const compareDatasetVersions = (first: string, second: string) => {
+  const parse = (version: string) => (/^v?(\d+)\.(\d+)\.(\d+)$/.exec(version) ?? []).slice(1).map(Number);
+  const [firstParts, secondParts] = [parse(first), parse(second)];
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (secondParts[index] ?? -1) - (firstParts[index] ?? -1);
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+  return second.localeCompare(first);
+};
 
 /** Read split hashes from the mapping form or from the earlier list of single-split mappings. */
 export const getDatasetHashes = (metadata?: DatasetMetadata | null): DatasetHashes =>

@@ -11,14 +11,14 @@ import { RunViewDatasetBox } from './RunViewDatasetBox';
 import { RunViewDatasetBoxV2 } from './RunViewDatasetBoxV2';
 
 jest.mock('../../../pages/datasets/datasetsApi', () => ({
-  DATASET_SPLITS: ['train', 'val', 'test'],
+  ...jest.requireActual('../../../pages/datasets/datasetsApi'),
   fetchDatasets: jest.fn(),
   fetchDatasetVersions: jest.fn(),
+  fetchDatasetReleases: jest.fn(() => Promise.resolve([])),
 }));
 
-jest.mock('../../../pages/datasets/DatasetReleasePanel', () => ({
-  DatasetReleasePanel: () => null,
-  getErrorMessage: String,
+jest.mock('../../../pages/datasets/DatasetVersionForm', () => ({
+  DatasetVersionForm: () => null,
 }));
 
 const trainingInput = (name: string, version: string, context = 'training'): DeepPartial<RunDatasetWithTags> => ({
@@ -47,6 +47,7 @@ describe.each([
           unfinished_version: null,
           error: null,
           latest_release: null,
+          release_count: 1,
         },
       ],
     });
