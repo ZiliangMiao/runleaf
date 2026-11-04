@@ -1,7 +1,8 @@
 /**
  * Release publish form: path checks, the file list of the new version, then the form that submits it.
  * The new version starts from the latest one's files; each can be deleted, and added files override by path.
- * Naming: handle* responds to interactions; get* reads a display value.
+ * Text roles, tag colors and column widths come from DeeplorePageUi, shared with the Datasets page.
+ * Naming: handle* responds to interactions; get* derives a display value.
  */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -23,7 +24,20 @@ import {
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { getErrorMessage } from '../datasets/DatasetReleasePanel';
+import {
+  BlockHeader,
+  COLUMN_WIDTHS,
+  ErrorText,
+  ExternalLink,
+  FieldLabel,
+  Numeric,
+  Panel,
+  TAG_COLORS,
+  TableBlock,
+  getErrorMessage,
+  getFixedColumn,
+  getFlexColumn,
+} from '../shared/DeeplorePageUi';
 import { ReleaseSourcePicker } from './ReleaseSourcePicker';
 import {
   MANIFEST_FILE,
@@ -66,12 +80,18 @@ const getPathError = (path: string, duplicates: Set<string>) => {
 
 // ===== File list =====
 
-const COLUMNS = { path: '1 1 280px', size: '0 0 96px', source: '1 1 320px', action: '0 0 120px' };
+const COLUMNS = {
+  path: getFlexColumn(),
+  status: getFixedColumn(COLUMN_WIDTHS.status),
+  size: getFixedColumn(COLUMN_WIDTHS.size, 'right'),
+  source: getFlexColumn(),
+  change: getFixedColumn(COLUMN_WIDTHS.end, 'right'),
+};
 
-const SourceLink = ({ source }: { source: string }) => (
-  <a href={source} target="_blank" rel="noopener noreferrer" title={source} css={{ overflowWrap: 'anywhere' }}>
-    {source}
-  </a>
+const StatusTag = ({ color, children }: { color: keyof typeof TAG_COLORS; children: string }) => (
+  <Tag componentId="mlflow.releases.publish.files.status" color={TAG_COLORS[color]} css={{ margin: 0 }}>
+    {children}
+  </Tag>
 );
 
 const PublishFilesTable = ({
@@ -94,25 +114,28 @@ const PublishFilesTable = ({
   const { theme } = useDesignSystemTheme();
   const addedPaths = new Set(added.map((file) => getPackagePath(file.path)));
   return (
-    <div css={{ minWidth: 0, overflowX: 'auto' }}>
-      <Table aria-label="Files of the new version" css={{ minWidth: 720 }}>
+    <TableBlock>
+      <Table aria-label="Files of the new version" css={{ minWidth: 760 }}>
         <TableRow isHeader>
-          <TableHeader componentId="mlflow.releases.publish.files.path" css={{ flex: COLUMNS.path }}>
+          <TableHeader componentId="mlflow.releases.publish.files.path" {...COLUMNS.path}>
             Path
           </TableHeader>
-          <TableHeader componentId="mlflow.releases.publish.files.size" css={{ flex: COLUMNS.size }}>
+          <TableHeader componentId="mlflow.releases.publish.files.status" {...COLUMNS.status}>
+            Status
+          </TableHeader>
+          <TableHeader componentId="mlflow.releases.publish.files.size" {...COLUMNS.size}>
             Size
           </TableHeader>
-          <TableHeader componentId="mlflow.releases.publish.files.source" css={{ flex: COLUMNS.source }}>
+          <TableHeader componentId="mlflow.releases.publish.files.source" {...COLUMNS.source}>
             Source
           </TableHeader>
-          <TableHeader componentId="mlflow.releases.publish.files.action" css={{ flex: COLUMNS.action }}>
+          <TableHeader componentId="mlflow.releases.publish.files.change" {...COLUMNS.change}>
             Change
           </TableHeader>
         </TableRow>
         {added.map((file, index) => (
           <TableRow key={file.source}>
-            <TableCell css={{ flex: COLUMNS.path }} multiline>
+            <TableCell {...COLUMNS.path}>
               <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs, width: '100%' }}>
                 <Input
                   componentId="mlflow.releases.publish.files.path_input"
@@ -121,27 +144,28 @@ const PublishFilesTable = ({
                   onChange={(event) => onPathChange(index, event.target.value)}
                   validationState={pathErrors[index] ? 'error' : undefined}
                 />
-                {pathErrors[index] && <Typography.Text color="error">{pathErrors[index]}</Typography.Text>}
+                {pathErrors[index] && <ErrorText>{pathErrors[index]}</ErrorText>}
               </div>
             </TableCell>
-            <TableCell css={{ flex: COLUMNS.size }}>
-              <Tag componentId="mlflow.releases.publish.files.kind" color="lime" css={{ margin: 0 }}>
-                {file.isDir ? 'New dir' : 'New'}
-              </Tag>
+            <TableCell {...COLUMNS.status}>
+              <StatusTag color="present">{file.isDir ? 'New dir' : 'New'}</StatusTag>
             </TableCell>
-            <TableCell css={{ flex: COLUMNS.source }} multiline>
-              <SourceLink source={file.source} />
+            {/* Known once the server has fetched the files. */}
+            <TableCell {...COLUMNS.size}>{null}</TableCell>
+            <TableCell {...COLUMNS.source}>
+              <ExternalLink href={file.source} />
             </TableCell>
-            <TableCell css={{ flex: COLUMNS.action }}>
-              <Button
-                componentId="mlflow.releases.publish.files.remove"
-                size="small"
-                icon={<TrashIcon />}
-                aria-label={`Remove ${file.path}`}
-                onClick={() => onRemove(index)}
-              >
-                Remove
-              </Button>
+            <TableCell {...COLUMNS.change}>
+              <div css={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button
+                  componentId="mlflow.releases.publish.files.remove"
+                  size="small"
+                  icon={<TrashIcon />}
+                  aria-label={`Remove ${file.path}`}
+                  title={`Remove ${file.path} from the new version`}
+                  onClick={() => onRemove(index)}
+                />
+              </div>
             </TableCell>
           </TableRow>
         ))}
@@ -150,35 +174,42 @@ const PublishFilesTable = ({
           const replaced = addedPaths.has(file.path);
           return (
             <TableRow key={file.path}>
-              <TableCell
-                css={{ flex: COLUMNS.path, textDecoration: deleted || replaced ? 'line-through' : undefined }}
-                multiline
-              >
-                <span css={{ overflowWrap: 'anywhere' }}>{file.path}</span>
+              <TableCell {...COLUMNS.path}>
+                <span title={file.path} css={{ textDecoration: deleted || replaced ? 'line-through' : undefined }}>
+                  {file.path}
+                </span>
               </TableCell>
-              <TableCell css={{ flex: COLUMNS.size }}>{getSizeLabel(file.size)}</TableCell>
-              <TableCell css={{ flex: COLUMNS.source }} multiline>
-                <SourceLink source={file.source} />
-              </TableCell>
-              <TableCell css={{ flex: COLUMNS.action }}>
+              <TableCell {...COLUMNS.status}>
                 {replaced ? (
-                  <Typography.Hint>Replaced</Typography.Hint>
+                  <StatusTag color="removed">Replaced</StatusTag>
+                ) : deleted ? (
+                  <StatusTag color="removed">Deleted</StatusTag>
                 ) : (
-                  <Checkbox
-                    componentId="mlflow.releases.publish.files.delete"
-                    isChecked={deleted}
-                    onChange={(checked) => onDeletionChange(file.path, Boolean(checked))}
-                    aria-label={`Delete ${file.path}`}
-                  >
-                    Delete
-                  </Checkbox>
+                  <StatusTag color="absent">Kept</StatusTag>
                 )}
+              </TableCell>
+              <TableCell {...COLUMNS.size}>
+                <Numeric>{getSizeLabel(file.size)}</Numeric>
+              </TableCell>
+              <TableCell {...COLUMNS.source}>
+                <ExternalLink href={file.source} />
+              </TableCell>
+              <TableCell {...COLUMNS.change}>
+                <Checkbox
+                  componentId="mlflow.releases.publish.files.delete"
+                  isChecked={deleted}
+                  disabled={replaced}
+                  onChange={(checked) => onDeletionChange(file.path, Boolean(checked))}
+                  aria-label={`Delete ${file.path}`}
+                >
+                  Delete
+                </Checkbox>
               </TableCell>
             </TableRow>
           );
         })}
       </Table>
-    </div>
+    </TableBlock>
   );
 };
 
@@ -223,7 +254,8 @@ export const ReleasePublishPanel = ({
   );
   const duplicates = new Set([...pathCounts].filter(([, count]) => count > 1).map(([path]) => path));
   const pathErrors = added.map((file) => getPathError(file.path, duplicates));
-  const keptCount = inherited.filter((file) => !deletions.has(file.path)).length;
+  const addedPaths = new Set(added.map((file) => getPackagePath(file.path)));
+  const keptCount = inherited.filter((file) => !deletions.has(file.path) && !addedPaths.has(file.path)).length;
   const loading = listing.isLoading || (Boolean(latestVersion) && latest.isLoading);
   const blocker = loading
     ? 'Loading the latest version...'
@@ -281,21 +313,8 @@ export const ReleasePublishPanel = ({
   };
 
   return (
-    <section
-      aria-label={`Publish ${name}`}
-      css={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: theme.spacing.md,
-        minWidth: 0,
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
-        padding: theme.spacing.md,
-      }}
-    >
-      <Typography.Title level={4} withoutMargins>
-        {latestVersion ? `Publish a new version of ${name}` : `Publish ${name}`}
-      </Typography.Title>
+    <Panel label={`Publish ${name}`}>
+      <BlockHeader title={latestVersion ? `Publish a new version of ${name}` : `Publish ${name}`} />
       <Typography.Hint>
         {latestVersion
           ? `The new version starts from the files of ${latestVersion}. A file added under an existing path replaces it.`
@@ -311,11 +330,9 @@ export const ReleasePublishPanel = ({
           description={getErrorMessage(listing.error ?? latest.error)}
         />
       )}
-      <div css={{ display: 'flex', flexWrap: 'wrap', gap: theme.spacing.md, alignItems: 'start' }}>
-        <div css={{ flex: '0 1 200px', minWidth: 0 }}>
-          <label htmlFor="release-publish-version" css={{ display: 'block', marginBottom: 4 }}>
-            Version
-          </label>
+      <div css={{ display: 'flex', gap: theme.spacing.md, alignItems: 'start' }}>
+        <div css={{ flex: '0 0 200px', display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+          <FieldLabel htmlFor="release-publish-version">Version</FieldLabel>
           <LegacySelect
             id="release-publish-version"
             aria-label="Version"
@@ -329,34 +346,37 @@ export const ReleasePublishPanel = ({
             css={{ width: '100%' }}
           />
         </div>
-        <div css={{ flex: '1 1 360px', minWidth: 0 }}>
-          <label htmlFor="release-publish-changelog" css={{ display: 'block', marginBottom: 4 }}>
-            Changelog
-          </label>
+        <div css={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+          <FieldLabel htmlFor="release-publish-changelog">Changelog</FieldLabel>
           <Input.TextArea
             id="release-publish-changelog"
             componentId="mlflow.releases.publish.changelog"
             aria-label="Changelog"
             placeholder="What changed, and whether device code must change (major) or not (minor)"
-            autoSize={{ minRows: 2, maxRows: 6 }}
+            rows={3}
             value={changelog}
             onChange={(event) => setChangelog(event.target.value)}
           />
         </div>
       </div>
-      <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.md }}>
-        <Button
-          componentId="mlflow.releases.publish.add"
-          icon={<PlusIcon />}
-          disabled={submitting}
-          onClick={() => setPicking(true)}
-        >
-          Add files
-        </Button>
-        <Typography.Hint>
-          {added.length} added · {keptCount} kept · {deletions.size} deleted
-        </Typography.Hint>
-      </div>
+      <BlockHeader
+        title="Files"
+        actions={
+          <>
+            <Typography.Hint>
+              {added.length} added · {keptCount} kept · {deletions.size} deleted
+            </Typography.Hint>
+            <Button
+              componentId="mlflow.releases.publish.add"
+              icon={<PlusIcon />}
+              disabled={submitting}
+              onClick={() => setPicking(true)}
+            >
+              Add files
+            </Button>
+          </>
+        }
+      />
       {loading ? (
         <div role="status">
           <Spinner size="small" /> Loading files...
@@ -376,7 +396,7 @@ export const ReleasePublishPanel = ({
       ) : (
         <Typography.Hint>No files yet. Add files from an MLflow run or a GitLab commit.</Typography.Hint>
       )}
-      <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.md }}>
+      <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.md, minHeight: 32 }}>
         <Button
           componentId="mlflow.releases.publish.submit"
           type="primary"
@@ -389,14 +409,13 @@ export const ReleasePublishPanel = ({
         <Button componentId="mlflow.releases.publish.cancel" disabled={submitting} onClick={onCancel}>
           Cancel
         </Button>
-        {submitting ? (
-          <span role="status" css={{ color: theme.colors.textSecondary }}>
-            <Spinner size="small" /> Publishing {name} {shownVersion}: the server is copying every file, then registers
-            the version...
-          </span>
-        ) : (
-          blocker && <span css={{ color: theme.colors.textSecondary }}>{blocker}</span>
-        )}
+        <span role="status">
+          <Typography.Hint>
+            {submitting
+              ? `Publishing ${name} ${shownVersion}: the server is copying every file, then registers the version...`
+              : blocker}
+          </Typography.Hint>
+        </span>
       </div>
       {error && (
         <Alert
@@ -422,10 +441,8 @@ export const ReleasePublishPanel = ({
           manifest.json and the zip archive, then registers the version. A published version cannot be changed, deleted
           or reused.
         </p>
-        <p>
-          Changelog: <strong css={{ whiteSpace: 'pre-wrap' }}>{changelog.trim()}</strong>
-        </p>
+        <p css={{ whiteSpace: 'pre-wrap' }}>Changelog: {changelog.trim()}</p>
       </Modal>
-    </section>
+    </Panel>
   );
 };

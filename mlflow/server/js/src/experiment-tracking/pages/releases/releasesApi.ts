@@ -22,6 +22,9 @@ export interface ReleaseFile {
   url: string | null;
 }
 
+/** A version's generated manifest.json, which lists every file with its path, md5, size and source. */
+export type ReleaseManifest = Omit<ReleaseFile, 'source'>;
+
 export interface ReleaseVersion {
   name: string;
   version: string;
@@ -29,7 +32,9 @@ export interface ReleaseVersion {
   release_time: number;
   // The version's zip archive, extracting to <name>/<version>/...
   download_url: string | null;
+  // Present when the version was read with its files.
   files?: ReleaseFile[];
+  manifest?: ReleaseManifest;
 }
 
 export interface ReleaseSummary {

@@ -1,7 +1,8 @@
 /**
  * Release source picker: the lazily listed source tree, the MLflow and GitLab choosers, then the picker modal.
  * Files come only from MLflow run artifacts or GitLab commits, so every released file traces back to its source.
- * Naming: handle* responds to interactions; get* reads a display value.
+ * The modal keeps a fixed height: the tree and the selection scroll inside their own areas.
+ * Naming: handle* responds to interactions; get* derives a display value.
  */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -23,7 +24,7 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import { fetchProjects } from '../../components/projects/projectsApi';
-import { getErrorMessage } from '../datasets/DatasetReleasePanel';
+import { getErrorMessage } from '../shared/DeeplorePageUi';
 import {
   fetchGitlabCommits,
   fetchGitlabRepos,
@@ -320,7 +321,7 @@ export const ReleaseSourcePicker = ({
           <SegmentedControlButton value="mlflow">MLflow</SegmentedControlButton>
           <SegmentedControlButton value="gitlab">GitLab</SegmentedControlButton>
         </SegmentedControlGroup>
-        <div css={{ maxHeight: 420, overflowY: 'auto' }}>
+        <div css={{ height: 400, overflowY: 'auto' }}>
           {/* Both stay mounted so switching keeps each chooser's run or commit. */}
           <div css={{ display: origin === 'mlflow' ? 'block' : 'none' }}>
             <MlflowSourceChooser selected={selected} onToggle={handleToggle} />
@@ -329,22 +330,31 @@ export const ReleaseSourcePicker = ({
             {gitlabOpened && <GitlabSourceChooser selected={selected} onToggle={handleToggle} />}
           </div>
         </div>
-        {selected.size > 0 && (
-          <div aria-label="Selected sources" css={{ display: 'flex', flexWrap: 'wrap', gap: theme.spacing.xs }}>
-            {[...selected.values()].map((entry) => (
-              <Tag
-                key={entry.source}
-                componentId="mlflow.releases.source.selected"
-                closable
-                onClose={() => handleToggle(entry)}
-                title={entry.source}
-                css={{ margin: 0 }}
-              >
-                {entry.isDir ? `${entry.name}/` : entry.name}
-              </Tag>
-            ))}
-          </div>
-        )}
+        <div
+          aria-label="Selected sources"
+          css={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignContent: 'flex-start',
+            gap: theme.spacing.xs,
+            height: 56,
+            overflowY: 'auto',
+          }}
+        >
+          {selected.size === 0 && <Typography.Hint>Nothing selected yet.</Typography.Hint>}
+          {[...selected.values()].map((entry) => (
+            <Tag
+              key={entry.source}
+              componentId="mlflow.releases.source.selected"
+              closable
+              onClose={() => handleToggle(entry)}
+              title={entry.source}
+              css={{ margin: 0 }}
+            >
+              {entry.isDir ? `${entry.name}/` : entry.name}
+            </Tag>
+          ))}
+        </div>
       </div>
     </Modal>
   );

@@ -1,5 +1,6 @@
 /**
  * Dataset release panel: shared labels, job progress, then the release form.
+ * Text roles and layout come from DeeplorePageUi, shared with the Releases page.
  * Naming: start* triggers a job; get* reads a display value.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -12,9 +13,10 @@ import {
   LegacySelect,
   Modal,
   Spinner,
+  Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { ErrorWrapper } from '../../../common/utils/ErrorWrapper';
+import { BlockHeader, FieldLabel, Panel, getErrorMessage } from '../shared/DeeplorePageUi';
 import {
   DATASET_UNITS,
   fetchDatasetRelease,
@@ -30,9 +32,6 @@ import {
 const BUMP_LABELS = ['patch', 'minor', 'major'];
 const POLL_INTERVAL_MS = 1500;
 
-export const getErrorMessage = (error: unknown) =>
-  error instanceof ErrorWrapper ? error.getMessageField() : error instanceof Error ? error.message : String(error);
-
 // ===== Job progress =====
 
 const ReleaseJobProgress = ({ job }: { job: ReleaseJob }) => {
@@ -46,9 +45,9 @@ const ReleaseJobProgress = ({ job }: { job: ReleaseJob }) => {
   }[job.status];
   return (
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }} aria-label="Release job">
-      <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.sm }}>
+      <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm, minHeight: 20 }}>
         {isReleaseJobActive(job) && <Spinner size="small" />}
-        <span role="status" aria-live="polite" css={{ color: theme.colors.textSecondary }}>
+        <span role="status" aria-live="polite">
           {action} {job.version}: {status}
         </span>
       </div>
@@ -169,7 +168,7 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
     : jobIsActive
     ? 'A job is running. Wait for it to finish before starting another.'
     : !change.trim()
-    ? undefined
+    ? 'Enter a change description to enable checks and release.'
     : 'Check validates the dataset without changing it. Release asks for confirmation.';
 
   return (
@@ -177,25 +176,15 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
       aria-label="Release dataset version"
       css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, minWidth: 0 }}
     >
-      <div
-        css={{
-          border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.borders.borderRadiusMd,
-          padding: theme.spacing.md,
-        }}
-      >
-        <div css={{ fontWeight: theme.typography.typographyBoldFontWeight, marginBottom: theme.spacing.md }}>
-          Release a new version
-        </div>
-        <div css={{ display: 'flex', gap: theme.spacing.md, alignItems: 'end', flexWrap: 'wrap' }}>
-          <div css={{ flex: '0 1 200px', minWidth: 0 }}>
-            <label htmlFor="dataset-release-version" css={{ display: 'block', marginBottom: 4 }}>
-              New version
-            </label>
+      <Panel label="Release a new version">
+        <BlockHeader title="Release a new version" />
+        <div css={{ display: 'flex', gap: theme.spacing.md, alignItems: 'end' }}>
+          <div css={{ flex: '0 0 200px', display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+            <FieldLabel htmlFor="dataset-release-version">New version</FieldLabel>
             <LegacySelect
               id="dataset-release-version"
               aria-label="New version"
-              aria-describedby={formHint ? 'dataset-release-hint' : undefined}
+              aria-describedby="dataset-release-hint"
               value={version}
               onChange={(value: string) => setVersion(value)}
               options={nextVersions.map((next, index) => ({
@@ -205,38 +194,38 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
               css={{ width: '100%' }}
             />
           </div>
-          <div css={{ flex: '1 1 280px', minWidth: 0 }}>
-            <label htmlFor="dataset-release-change" css={{ display: 'block', marginBottom: 4 }}>
-              Change description
-            </label>
+          <div css={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+            <FieldLabel htmlFor="dataset-release-change">Change description</FieldLabel>
             <Input
               id="dataset-release-change"
               componentId="mlflow.datasets.release.change"
               aria-label="Change description"
-              aria-describedby={formHint ? 'dataset-release-hint' : undefined}
-              placeholder="Enter a change description to enable checks and release."
+              aria-describedby="dataset-release-hint"
+              placeholder="One line that says what changed in this version"
               value={change}
               onChange={(event) => setChange(event.target.value)}
             />
           </div>
-          <Button componentId="mlflow.datasets.release.check" disabled={disabled} onClick={() => startJob(true)}>
-            Check
-          </Button>
-          <Button
-            componentId="mlflow.datasets.release.release"
-            type="primary"
-            disabled={disabled}
-            onClick={() => setConfirming(true)}
-          >
-            Release
-          </Button>
+          <div css={{ display: 'flex', gap: theme.spacing.sm, flexShrink: 0 }}>
+            <Button componentId="mlflow.datasets.release.check" disabled={disabled} onClick={() => startJob(true)}>
+              Check
+            </Button>
+            <Button
+              componentId="mlflow.datasets.release.release"
+              type="primary"
+              disabled={disabled}
+              onClick={() => setConfirming(true)}
+            >
+              Release
+            </Button>
+          </div>
         </div>
         {missingUnits.length > 0 && !unfinishedVersion && (
           <div
             aria-label="Deletion list"
-            css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.md, marginTop: theme.spacing.md }}
+            css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.md }}
           >
-            <span css={{ color: theme.colors.textSecondary }}>Delete with this release</span>
+            <FieldLabel>Delete with this release</FieldLabel>
             {missingUnits.map((unit) => (
               <Checkbox
                 key={unit}
@@ -244,24 +233,22 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
                 isChecked={deletions.includes(unit)}
                 onChange={(checked) =>
                   setDeletions((current) =>
-                    checked ? [...current.filter((listed) => listed !== unit), unit] : current.filter((listed) => listed !== unit),
+                    checked
+                      ? [...current.filter((listed) => listed !== unit), unit]
+                      : current.filter((listed) => listed !== unit),
                   )
                 }
               >
                 {unit}
               </Checkbox>
             ))}
-            <span css={{ color: theme.colors.textSecondary }}>
+            <Typography.Hint>
               A missing directory that is not listed fails the check. Deleting a split needs a major version.
-            </span>
+            </Typography.Hint>
           </div>
         )}
-        {formHint && (
-          <div id="dataset-release-hint" css={{ color: theme.colors.textSecondary, marginTop: theme.spacing.md }}>
-            {formHint}
-          </div>
-        )}
-      </div>
+        <Typography.Hint id="dataset-release-hint">{formHint}</Typography.Hint>
+      </Panel>
       {unfinishedVersion && (
         <Alert
           componentId="mlflow.datasets.release.unfinished"
@@ -330,9 +317,7 @@ export const DatasetReleasePanel = ({ dataset, onReleased }: { dataset: DatasetS
           </code>
           , pushes the data and the git branch, and registers the version. A pushed tag is not taken back.
         </p>
-        <p>
-          Change: <strong>{change.trim()}</strong>
-        </p>
+        <p>Change: {change.trim()}</p>
       </Modal>
     </section>
   );

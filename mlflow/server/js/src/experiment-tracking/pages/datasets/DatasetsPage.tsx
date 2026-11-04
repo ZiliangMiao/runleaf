@@ -1,6 +1,6 @@
 /**
- * Datasets page: shared presentation, dataset list, changelog, dataset creation, dataset
- * lifecycle, dataset details, then page state.
+ * Datasets page: dataset list, changelog, dataset creation, dataset lifecycle, dataset details, then page state.
+ * Text roles, tag colors, column widths and layout come from DeeplorePageUi, shared with the Releases page.
  * Naming: handle* responds to interactions; fetch* reads the server.
  */
 import { useCallback, useState } from 'react';
@@ -26,7 +26,24 @@ import {
 } from '@databricks/design-system';
 import { ScrollablePageWrapper } from '../../../common/components/ScrollablePageWrapper';
 import { useSearchParams } from '../../../common/utils/RoutingUtils';
-import { DatasetReleasePanel, getErrorMessage } from './DatasetReleasePanel';
+import {
+  BlockHeader,
+  COLUMN_WIDTHS,
+  EntityHeader,
+  Field,
+  FieldLabel,
+  Identifier,
+  KeyButton,
+  Numeric,
+  Panel,
+  TAG_COLORS,
+  TableBlock,
+  getErrorMessage,
+  getFixedColumn,
+  getFlexColumn,
+  getRowStyle,
+} from '../shared/DeeplorePageUi';
+import { DatasetReleasePanel } from './DatasetReleasePanel';
 import {
   DATASET_SPLITS,
   archiveDataset,
@@ -42,29 +59,19 @@ import {
   type DatasetSummary,
 } from './datasetsApi';
 
-// ===== Shared presentation =====
-
-/** The design-system table fills its parent's height; a block parent lets it size to its rows. */
-const TableBlock = ({ children }: { children: React.ReactNode }) => (
-  <div css={{ minWidth: 0, overflowX: 'auto' }}>{children}</div>
-);
-
-const MetadataField = ({ label, children }: { label: string; children: React.ReactNode }) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <div css={{ display: 'flex', flexWrap: 'wrap', gap: theme.spacing.sm }}>
-      <span css={{ width: 120, flexShrink: 0, color: theme.colors.textSecondary }}>{label}</span>
-      <div css={{ flex: '1 1 180px', minWidth: 0, overflowWrap: 'anywhere' }}>{children}</div>
-    </div>
-  );
-};
-
 // ===== Dataset list =====
 
-const STATUS_COLORS: Record<DatasetStatus, 'lime' | 'default' | 'charcoal'> = {
-  released: 'lime',
-  unreleased: 'default',
-  archived: 'charcoal',
+const STATUS_TAGS: Record<DatasetStatus, keyof typeof TAG_COLORS> = {
+  released: 'present',
+  unreleased: 'absent',
+  archived: 'archived',
+};
+
+const DATASET_COLUMNS = {
+  name: getFlexColumn(),
+  status: getFixedColumn(COLUMN_WIDTHS.status),
+  version: getFixedColumn(COLUMN_WIDTHS.version),
+  units: getFixedColumn(COLUMN_WIDTHS.units),
 };
 
 const DatasetsTable = ({
@@ -79,74 +86,72 @@ const DatasetsTable = ({
   const { theme } = useDesignSystemTheme();
   return (
     <TableBlock>
-      <Table aria-label="Datasets" css={{ minWidth: 480 }}>
+      <Table aria-label="Datasets" css={{ minWidth: 760 }}>
         <TableRow isHeader>
-          {['Dataset', 'Status', 'Latest version', 'On disk'].map((title) => (
-            <TableHeader componentId="mlflow.datasets.list.header" key={title}>
-              {title}
-            </TableHeader>
-          ))}
+          <TableHeader componentId="mlflow.datasets.list.name" {...DATASET_COLUMNS.name}>
+            Dataset
+          </TableHeader>
+          <TableHeader componentId="mlflow.datasets.list.status" {...DATASET_COLUMNS.status}>
+            Status
+          </TableHeader>
+          <TableHeader componentId="mlflow.datasets.list.version" {...DATASET_COLUMNS.version}>
+            Latest version
+          </TableHeader>
+          <TableHeader componentId="mlflow.datasets.list.units" {...DATASET_COLUMNS.units}>
+            On disk
+          </TableHeader>
         </TableRow>
-        {datasets.map((dataset) => {
-          return (
-            <TableRow
-              key={dataset.name}
-              onClick={() => onSelect(dataset.name)}
-              css={{
-                cursor: 'pointer',
-                background: dataset.name === selectedName ? theme.colors.actionDefaultBackgroundHover : undefined,
-              }}
-            >
-              <TableCell>
-                <Button
-                  componentId="mlflow.datasets.list.name"
-                  type="link"
-                  aria-pressed={dataset.name === selectedName}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onSelect(dataset.name);
-                  }}
-                  css={{ padding: 0, height: 'auto', fontWeight: dataset.name === selectedName ? 600 : 400 }}
-                >
-                  {dataset.name}
-                </Button>
-              </TableCell>
-              <TableCell>
-                <Tag
-                  componentId="mlflow.datasets.list.status"
-                  color={STATUS_COLORS[dataset.status]}
-                  css={{ margin: 0 }}
-                >
-                  {dataset.status}
-                </Tag>
-              </TableCell>
-              <TableCell>
-                {dataset.latest_release?.version ?? dataset.metadata?.version ?? (
-                  <Typography.Hint>{dataset.metadata ? 'Not versioned' : 'Unavailable'}</Typography.Hint>
+        {datasets.map((dataset) => (
+          <TableRow
+            key={dataset.name}
+            onClick={() => onSelect(dataset.name)}
+            css={getRowStyle(dataset.name === selectedName, theme.colors.actionDefaultBackgroundHover)}
+          >
+            <TableCell {...DATASET_COLUMNS.name}>
+              <KeyButton
+                componentId="mlflow.datasets.list.select"
+                label={dataset.name}
+                selected={dataset.name === selectedName}
+                onSelect={() => onSelect(dataset.name)}
+              />
+            </TableCell>
+            <TableCell {...DATASET_COLUMNS.status}>
+              <Tag
+                componentId="mlflow.datasets.list.status"
+                color={TAG_COLORS[STATUS_TAGS[dataset.status]]}
+                css={{ margin: 0 }}
+              >
+                {dataset.status}
+              </Tag>
+            </TableCell>
+            <TableCell {...DATASET_COLUMNS.version}>
+              {dataset.latest_release?.version ?? dataset.metadata?.version ? (
+                <Numeric>{dataset.latest_release?.version ?? dataset.metadata?.version}</Numeric>
+              ) : (
+                <Typography.Hint>{dataset.metadata ? 'Not versioned' : 'Unavailable'}</Typography.Hint>
+              )}
+            </TableCell>
+            <TableCell {...DATASET_COLUMNS.units} wrapContent={false}>
+              <div css={{ display: 'flex', gap: theme.spacing.xs, overflow: 'hidden' }}>
+                {Object.keys(dataset.units).length ? (
+                  Object.entries(dataset.units).map(([unit, exists]) => (
+                    <Tag
+                      key={unit}
+                      componentId="mlflow.datasets.list.unit"
+                      color={TAG_COLORS[exists ? 'present' : 'absent']}
+                      title={exists ? 'Directory exists and will be released' : 'Directory is missing'}
+                      css={{ margin: 0 }}
+                    >
+                      {unit}
+                    </Tag>
+                  ))
+                ) : (
+                  <Typography.Hint>Unavailable</Typography.Hint>
                 )}
-              </TableCell>
-              <TableCell multiline wrapContent={false}>
-                <div css={{ display: 'flex', flexWrap: 'wrap', gap: theme.spacing.xs }}>
-                  {Object.keys(dataset.units).length ? (
-                    Object.entries(dataset.units).map(([unit, exists]) => (
-                      <Tag
-                        key={unit}
-                        componentId="mlflow.datasets.list.unit"
-                        color={exists ? 'lime' : 'default'}
-                        title={exists ? 'Directory exists and will be released' : 'Directory is missing'}
-                        css={{ margin: 0 }}
-                      >
-                        {unit}
-                      </Tag>
-                    ))
-                  ) : (
-                    <Typography.Hint>Unavailable</Typography.Hint>
-                  )}
-                </div>
-              </TableCell>
-            </TableRow>
-          );
-        })}
+              </div>
+            </TableCell>
+          </TableRow>
+        ))}
       </Table>
     </TableBlock>
   );
@@ -154,20 +159,31 @@ const DatasetsTable = ({
 
 // ===== Changelog =====
 
+const CHANGELOG_COLUMNS = { version: getFixedColumn(COLUMN_WIDTHS.version), change: getFlexColumn() };
+
+/** The full changelog is read here, so a change wraps instead of being cut to one line. */
 const DatasetChangelogTable = ({ changelog }: { changelog: Record<string, string>[] }) => (
   <TableBlock>
     <Table aria-label="Dataset changelog" css={{ minWidth: 360 }}>
       <TableRow isHeader>
-        <TableHeader componentId="mlflow.datasets.changelog.version" css={{ flex: '0 0 110px' }}>
+        <TableHeader componentId="mlflow.datasets.changelog.version" {...CHANGELOG_COLUMNS.version}>
           Version
         </TableHeader>
-        <TableHeader componentId="mlflow.datasets.changelog.change">Change</TableHeader>
+        <TableHeader componentId="mlflow.datasets.changelog.change" {...CHANGELOG_COLUMNS.change}>
+          Change
+        </TableHeader>
       </TableRow>
       {changelog.flatMap((entry) =>
         Object.entries(entry).map(([version, change]) => (
           <TableRow key={version}>
-            <TableCell css={{ flex: '0 0 110px' }}>{version}</TableCell>
-            <TableCell multiline css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            <TableCell {...CHANGELOG_COLUMNS.version}>
+              <Numeric>{version}</Numeric>
+            </TableCell>
+            <TableCell
+              {...CHANGELOG_COLUMNS.change}
+              css={{ ...CHANGELOG_COLUMNS.change.css, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+              multiline
+            >
               {change}
             </TableCell>
           </TableRow>
@@ -213,7 +229,7 @@ const DatasetCreateModal = ({
       setSubmitting(false);
     }
   };
-  const fieldStyles = { display: 'block', marginBottom: 4, marginTop: theme.spacing.md };
+  const fieldStyles = { marginTop: theme.spacing.md, marginBottom: theme.spacing.xs };
   return (
     <Modal
       componentId="mlflow.datasets.create"
@@ -229,9 +245,9 @@ const DatasetCreateModal = ({
         The dataset directory is fixed to data/&lt;name&gt; inside the repository. Creating registers the name and
         writes a metadata.yaml template; nothing is committed until the first release.
       </Typography.Hint>
-      <label htmlFor="dataset-create-repo" css={fieldStyles}>
-        Git repository
-      </label>
+      <div css={fieldStyles}>
+        <FieldLabel htmlFor="dataset-create-repo">Git repository</FieldLabel>
+      </div>
       <AutoComplete
         value={repo}
         onChange={(value: string) => setRepo(value)}
@@ -254,9 +270,9 @@ const DatasetCreateModal = ({
       <Typography.Hint id="dataset-create-repo-hint">
         Enter an existing Git repository on the MLflow server. The directory must be accessible to the server.
       </Typography.Hint>
-      <label htmlFor="dataset-create-name" css={fieldStyles}>
-        Name
-      </label>
+      <div css={fieldStyles}>
+        <FieldLabel htmlFor="dataset-create-name">Name</FieldLabel>
+      </div>
       <Input
         id="dataset-create-name"
         componentId="mlflow.datasets.create.name"
@@ -265,9 +281,9 @@ const DatasetCreateModal = ({
         value={name}
         onChange={(event) => setName(event.target.value)}
       />
-      <label htmlFor="dataset-create-source" css={fieldStyles}>
-        Source
-      </label>
+      <div css={fieldStyles}>
+        <FieldLabel htmlFor="dataset-create-source">Source</FieldLabel>
+      </div>
       <Input
         id="dataset-create-source"
         componentId="mlflow.datasets.create.source"
@@ -275,9 +291,9 @@ const DatasetCreateModal = ({
         value={source}
         onChange={(event) => setSource(event.target.value)}
       />
-      <label htmlFor="dataset-create-metrics" css={fieldStyles}>
-        Metrics
-      </label>
+      <div css={fieldStyles}>
+        <FieldLabel htmlFor="dataset-create-metrics">Metrics</FieldLabel>
+      </div>
       <Input
         id="dataset-create-metrics"
         componentId="mlflow.datasets.create.metrics"
@@ -323,24 +339,31 @@ const LIFECYCLE_ACTIONS = {
   },
 } as const;
 
-/** Delete a never-released dataset, or archive and unarchive a released one. */
-const DatasetLifecycleButton = ({ dataset, onChanged }: { dataset: DatasetSummary; onChanged: () => void }) => {
+const getLifecycleAction = (dataset: DatasetSummary) =>
+  LIFECYCLE_ACTIONS[dataset.status === 'archived' ? 'unarchive' : dataset.status === 'released' ? 'archive' : 'delete'];
+
+/** Delete a never-released dataset, or archive and unarchive a released one; a failure goes to onError. */
+const DatasetLifecycleButton = ({
+  dataset,
+  onChanged,
+  onError,
+}: {
+  dataset: DatasetSummary;
+  onChanged: () => void;
+  onError: (message?: string) => void;
+}) => {
   const [confirming, setConfirming] = useState(false);
   const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string>();
-  const action =
-    LIFECYCLE_ACTIONS[
-      dataset.status === 'archived' ? 'unarchive' : dataset.status === 'released' ? 'archive' : 'delete'
-    ];
+  const action = getLifecycleAction(dataset);
   const handleConfirmed = async () => {
     setConfirming(false);
     setRunning(true);
-    setError(undefined);
+    onError(undefined);
     try {
       await action.run(dataset.name);
       onChanged();
     } catch (actionError) {
-      setError(getErrorMessage(actionError));
+      onError(getErrorMessage(actionError));
     } finally {
       setRunning(false);
     }
@@ -356,15 +379,6 @@ const DatasetLifecycleButton = ({ dataset, onChanged }: { dataset: DatasetSummar
       >
         {action.label}
       </Button>
-      {error && (
-        <Alert
-          componentId="mlflow.datasets.lifecycle.error"
-          type="error"
-          closable={false}
-          message={`${action.label} failed`}
-          description={<span css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{error}</span>}
-        />
-      )}
       <Modal
         componentId="mlflow.datasets.lifecycle.confirm"
         visible={confirming}
@@ -396,6 +410,7 @@ const DatasetDetails = ({
   onReleased: () => void;
 }) => {
   const { theme } = useDesignSystemTheme();
+  const [lifecycleError, setLifecycleError] = useState<string>();
   const versions = useQuery(['deeplore-dataset-versions', dataset.name], () => fetchDatasetVersions(dataset.name), {
     refetchOnWindowFocus: false,
     retry: false,
@@ -424,51 +439,45 @@ const DatasetDetails = ({
   const changelog = shownVersion ? metadata?.changelog ?? [] : dataset.changelog ?? [];
   const hashes: DatasetHashes = selectedRelease?.hashes ?? getDatasetHashes(metadata);
   const changeCount = changelog.reduce((count, entry) => count + Object.keys(entry).length, 0);
-  const metadataStyles = {
-    border: `1px solid ${theme.colors.border}`,
-    borderRadius: theme.borders.borderRadiusMd,
-    padding: theme.spacing.md,
-  };
 
   return (
     <section
       aria-label={`Dataset ${dataset.name}`}
       css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, minWidth: 0 }}
     >
-      <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.md }}>
-        <Typography.Title level={3} withoutMargins>
-          {dataset.name}
-        </Typography.Title>
-        <DatasetLifecycleButton dataset={dataset} onChanged={handleReleased} />
-      </div>
+      <EntityHeader
+        title={dataset.name}
+        actions={<DatasetLifecycleButton dataset={dataset} onChanged={handleReleased} onError={setLifecycleError} />}
+      />
+      {lifecycleError && (
+        <Alert
+          componentId="mlflow.datasets.lifecycle.error"
+          type="error"
+          closable={false}
+          message={`${getLifecycleAction(dataset).label} failed`}
+          description={<span css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{lifecycleError}</span>}
+        />
+      )}
       {dataset.error && (
         <Alert componentId="mlflow.datasets.details.error" type="warning" closable={false} message={dataset.error} />
       )}
-      <section aria-label="Dataset metadata" css={metadataStyles}>
-        <div
-          css={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: theme.spacing.md,
-            marginBottom: theme.spacing.sm,
-          }}
-        >
-          <Typography.Title level={4} withoutMargins>
-            Metadata
-          </Typography.Title>
-          <LegacySelect
-            aria-label="Metadata version"
-            value={shownVersion}
-            options={versionOptions}
-            onChange={(version: string) => onVersionSelected(version)}
-            loading={versions.isFetching}
-            disabled={versionOptions.length === 0}
-            placeholder="No version available"
-            css={{ width: 180, maxWidth: '100%' }}
-          />
-        </div>
-        <Typography.Hint css={{ display: 'block', marginBottom: theme.spacing.md }}>
+      <Panel label="Dataset metadata">
+        <BlockHeader
+          title="Metadata"
+          actions={
+            <LegacySelect
+              aria-label="Metadata version"
+              value={shownVersion}
+              options={versionOptions}
+              onChange={(version: string) => onVersionSelected(version)}
+              loading={versions.isFetching}
+              disabled={versionOptions.length === 0}
+              placeholder="No version available"
+              css={{ width: 180 }}
+            />
+          }
+        />
+        <Typography.Hint>
           Read-only. Edit the local metadata.yaml file, then publish a new version through MLflow.
         </Typography.Hint>
         {versions.error && (
@@ -478,38 +487,35 @@ const DatasetDetails = ({
             closable={false}
             message="Unable to load metadata versions"
             description={getErrorMessage(versions.error)}
-            css={{ marginBottom: theme.spacing.md }}
           />
         )}
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
-          <MetadataField label="Source">
-            {metadata?.source || <Typography.Hint>Not specified</Typography.Hint>}
-          </MetadataField>
-          <MetadataField label="Directory">
+          <Field label="Source">{metadata?.source || <Typography.Hint>Not specified</Typography.Hint>}</Field>
+          <Field label="Directory">
             {dataset.repo ? (
               `${dataset.repo}/data/${dataset.name}`
             ) : (
               <Typography.Hint>Repository is unavailable</Typography.Hint>
             )}
-          </MetadataField>
-          <MetadataField label="Released by">
+          </Field>
+          <Field label="Released by">
             {selectedRelease?.released_by || <Typography.Hint>Not recorded</Typography.Hint>}
-          </MetadataField>
-          <MetadataField label="Git commit">
+          </Field>
+          <Field label="Git commit">
             {selectedRelease?.git_commit ? (
-              <code>{selectedRelease.git_commit}</code>
+              <Identifier>{selectedRelease.git_commit}</Identifier>
             ) : (
               <Typography.Hint>Not available</Typography.Hint>
             )}
-          </MetadataField>
-          <MetadataField label="Git tag">
+          </Field>
+          <Field label="Git tag">
             {selectedRelease?.git_tag ? (
-              <code>{selectedRelease.git_tag}</code>
+              <Identifier>{selectedRelease.git_tag}</Identifier>
             ) : (
               <Typography.Hint>Not available</Typography.Hint>
             )}
-          </MetadataField>
-          <MetadataField label="Metrics">
+          </Field>
+          <Field label="Metrics">
             <div css={{ display: 'flex', flexWrap: 'wrap', gap: theme.spacing.xs }}>
               {metadata?.metrics?.length ? (
                 metadata.metrics.map((metric) => (
@@ -521,18 +527,20 @@ const DatasetDetails = ({
                 <Typography.Hint>None configured</Typography.Hint>
               )}
             </div>
-          </MetadataField>
-          <MetadataField label="Hashes">
+          </Field>
+          <Field label="Hashes">
             <div aria-label="Dataset hashes" css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
               {DATASET_SPLITS.map((split) => (
                 <div key={split} css={{ display: 'flex', gap: theme.spacing.sm }}>
-                  <span css={{ width: 48, flexShrink: 0 }}>{split}</span>
-                  <code css={{ minWidth: 0 }}>{hashes[split] ?? 'null'}</code>
+                  <span css={{ flex: '0 0 48px' }}>{split}</span>
+                  <div css={{ flex: '1 1 0', minWidth: 0 }}>
+                    <Identifier>{hashes[split] ?? 'null'}</Identifier>
+                  </div>
                 </div>
               ))}
             </div>
-          </MetadataField>
-          <MetadataField label="Changelog">
+          </Field>
+          <Field label="Changelog">
             <details>
               <summary css={{ cursor: 'pointer' }} aria-label="Expand changelog">
                 {changeCount} {changeCount === 1 ? 'entry' : 'entries'}
@@ -545,9 +553,9 @@ const DatasetDetails = ({
                 )}
               </div>
             </details>
-          </MetadataField>
+          </Field>
         </div>
-      </section>
+      </Panel>
       {dataset.repo && dataset.metadata && dataset.status !== 'archived' && (
         <DatasetReleasePanel key={dataset.name} dataset={dataset} onReleased={handleReleased} />
       )}
