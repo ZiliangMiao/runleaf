@@ -2,59 +2,67 @@
  * Deeplore page UI shared by the Datasets and Releases pages, so that both read alike, work alike and keep
  * their layout whatever strings they show.
  *
+ * Page layout: below the page header, three sections, each a bordered box opened by a tinted bar that holds
+ * its section title and actions:
+ *
+ * 1. the list of every dataset or release (Show archived, Create and Refresh sit in the page header);
+ * 2. the versions of the selected one, newest first, with Release and its lifecycle action on the bar;
+ *    Release swaps the versions table for the release form until it releases or is cancelled;
+ * 3. the selected version, titled "<name> <version>": a vertical list of fields, then any content.
+ *
  * Text roles: every text takes exactly one role, and size, weight and color carry only these meanings.
  *
- * | Role         | Size      | Weight  | Color     | Meaning                                                     |
- * | ------------ | --------- | ------- | --------- | ----------------------------------------------------------- |
- * | page title   | Header    | bold    | primary   | the page                                                    |
- * | entity title | lg (18)   | bold    | primary   | the selected dataset or release                             |
- * | block title  | md (13)   | bold    | primary   | one panel, table, form or version                           |
- * | column title | md        | bold    | primary   | a table column                                              |
- * | body         | md        | regular | primary   | a value                                                     |
- * | key          | md        | regular | link      | clickable: selects a row, or opens a URL in a new tab       |
- * | selected key | md        | bold    | link      | the selected row; the only bold text outside titles         |
- * | label        | md        | regular | secondary | the name of a field                                         |
- * | hint         | sm (12)   | regular | secondary | an explanation, empty state or count                        |
- * | identifier   | md, mono  | regular | primary   | a string compared character by character: md5, hash, commit |
- * | error        | md        | regular | danger    | why an input or an action fails                             |
+ * | Role          | Size      | Weight  | Color     | Meaning                                                     |
+ * | ------------- | --------- | ------- | --------- | ----------------------------------------------------------- |
+ * | page title    | Header    | bold    | primary   | the page                                                    |
+ * | section title | lg (18)   | bold    | primary   | one of the three sections, on its tinted bar                |
+ * | block title   | md (13)   | bold    | primary   | a part of a section: a form, its files, a preview           |
+ * | column title  | md        | bold    | primary   | a table column                                              |
+ * | body          | md        | regular | primary   | a value                                                     |
+ * | key           | md        | regular | link      | clickable: selects a row, or opens a URL in a new tab       |
+ * | selected key  | md        | bold    | link      | the selected row; the only bold text outside titles         |
+ * | label         | md        | regular | secondary | the name of a field                                         |
+ * | hint          | sm (12)   | regular | secondary | an explanation, empty state or count                        |
+ * | identifier    | md, mono  | regular | primary   | a string compared character by character: md5, hash, commit |
+ * | error         | md        | regular | danger    | why an input or an action fails                             |
  *
  * Tags: lime = present, released or added; default = absent, unreleased or kept; coral = removed by the new
  * version, whose path is also struck through; charcoal = archived.
  *
  * Actions: one label per kind of action, in the same place on both pages.
  *
- * | Label   | Where                                      | Does                                       |
- * | ------- | ------------------------------------------ | ------------------------------------------ |
- * | Create  | page header, primary; its dialog           | starts a new dataset or release            |
- * | Refresh | page header                                | reloads the page                           |
- * | Release | entity header, primary; form; confirmation | opens the release form, then releases      |
- * | Check   | dataset release form                       | validates a dataset without releasing it   |
- * | Cancel  | form footer and dialogs                    | leaves without changing anything           |
+ * | Label                       | Where                                     | Does                                    |
+ * | --------------------------- | ----------------------------------------- | --------------------------------------- |
+ * | Create                      | page header, primary; its dialog          | starts a new dataset or release         |
+ * | Refresh                     | page header                               | reloads the page                        |
+ * | Release                     | versions bar, primary; form; confirmation | opens the release form, then releases   |
+ * | Archive, Unarchive, Delete  | versions bar, after Release; confirmation | hides, restores or removes the entity   |
+ * | Check                       | dataset release form                      | validates a dataset without releasing   |
+ * | Cancel                      | form footer and dialogs                   | leaves without changing anything        |
  *
  * Buttons outside tables take the default size; inside a table row they are small icon buttons.
  *
- * Entity layout: the entity header (title, Release, lifecycle actions); the versions table, newest first;
- * then the selected version as a block titled "<name> <version>", with its fields and content. Release
- * replaces the versions with the release form until the version is released or the form is cancelled.
- *
  * Fixed layout: a table has fixed-width columns (one width per kind of column, shared across tables) and
- * flexible ones with a zero basis, so no string moves a column. A cell holds one line, centred vertically,
- * and shows its full text on hover; the selected version's fields show it in full. Times, sizes, counts
- * and versions use tabular digits, sizes and counts align right, and the last three columns of every list
- * of versions (version, release time, last column) line up across tables and pages.
+ * flexible ones with a zero basis, so no string moves a column. Every cell and column title is aligned
+ * left; a cell holds one line, centred vertically, and shows its full text on hover, while the selected
+ * version's fields show it in full. Times, sizes, counts and versions use tabular digits, and the columns
+ * shared by the lists and the versions tables (name, status, version, release time, last column) line up.
  *
- * Sections: errors, text roles, headers, tables, icons, icon buttons, versions, release forms.
+ * Sections: errors, text roles, headers, tables, icons, icon buttons, lifecycle, versions, release forms.
  * Naming: get* derives a value; components are named after their role.
  */
+import { useState } from 'react';
 import {
   Button,
   Icon,
   Input,
   LegacySelect,
+  Modal,
   Table,
   TableCell,
   TableHeader,
   TableRow,
+  Tag,
   Typography,
   useDesignSystemTheme,
   type ButtonProps,
@@ -81,6 +89,21 @@ export const TAG_COLORS: Record<'present' | 'absent' | 'removed' | 'archived', T
   removed: 'coral',
   archived: 'charcoal',
 };
+
+export type EntityStatus = 'released' | 'unreleased' | 'archived';
+
+const STATUS_COLORS: Record<EntityStatus, keyof typeof TAG_COLORS> = {
+  released: 'present',
+  unreleased: 'absent',
+  archived: 'archived',
+};
+
+/** The status of a dataset or release, colored by the tag meanings. */
+export const StatusTag = ({ status }: { status: EntityStatus }) => (
+  <Tag componentId="mlflow.deeplore.status" color={TAG_COLORS[STATUS_COLORS[status]]} css={{ margin: 0 }}>
+    {status}
+  </Tag>
+);
 
 /** Label role: the name of a field, above an input or left of a value. */
 export const FieldLabel = ({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) => {
@@ -187,17 +210,49 @@ const HeaderRow = ({ title, actions }: { title: React.ReactNode; actions?: React
   );
 };
 
-/** Entity title on the left, the entity's actions fixed at the right. */
-export const EntityHeader = ({ title, actions }: { title: string; actions?: React.ReactNode }) => (
-  <HeaderRow
-    title={
-      <Typography.Title level={3} withoutMargins title={title} css={ONE_LINE}>
-        {title}
-      </Typography.Title>
-    }
-    actions={actions}
-  />
-);
+/** One of the three sections of a page: a tinted bar with its title and actions, then its content. */
+export const PageSection = ({
+  title,
+  actions,
+  children,
+}: {
+  title: string;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+}) => {
+  const { theme } = useDesignSystemTheme();
+  return (
+    <section
+      aria-label={title}
+      css={{
+        minWidth: 0,
+        border: `1px solid ${theme.colors.border}`,
+        borderRadius: theme.borders.borderRadiusMd,
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        css={{
+          padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
+          background: theme.colors.backgroundSecondary,
+          borderBottom: `1px solid ${theme.colors.border}`,
+        }}
+      >
+        <HeaderRow
+          title={
+            <Typography.Title level={3} withoutMargins title={title} css={ONE_LINE}>
+              {title}
+            </Typography.Title>
+          }
+          actions={actions}
+        />
+      </div>
+      <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, padding: theme.spacing.md }}>
+        {children}
+      </div>
+    </section>
+  );
+};
 
 /** Block title on the left, the block's controls fixed at the right. */
 export const BlockHeader = ({ title, actions }: { title: string; actions?: React.ReactNode }) => (
@@ -235,48 +290,29 @@ export const FieldList = ({ children }: { children: React.ReactNode }) => {
   return <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>{children}</div>;
 };
 
-/** A bordered panel holding one block: its header, then its content. */
-export const Panel = ({ label, children }: { label: string; children: React.ReactNode }) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <section
-      aria-label={label}
-      css={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: theme.spacing.md,
-        minWidth: 0,
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
-        padding: theme.spacing.md,
-      }}
-    >
-      {children}
-    </section>
-  );
-};
-
 // ===== Tables =====
 
 /** Fixed column widths in px, one per kind of column, so the same kind lines up across tables and pages. */
 export const COLUMN_WIDTHS = {
+  // The first column of a list: the dataset or release name.
+  name: 200,
   version: 120,
   status: 112,
   time: 168,
   size: 96,
   md5: 288,
-  units: 400,
+  units: 260,
   // The last column of a table: its actions, a count or a short name, so the columns before it line up.
   end: 96,
 } as const;
 
 /**
- * Props of a fixed-width column; spread them on the header and on every cell of the column. The alignment
- * goes through the design-system align prop, which the table writes as an inline style.
+ * Props of a fixed-width column; spread them on the header and on every cell of the column. Every column is
+ * aligned left, through the design-system align prop, which the table writes as an inline style.
  */
-export const getFixedColumn = (width: number, align: 'left' | 'right' = 'left') => ({
+export const getFixedColumn = (width: number) => ({
   css: { flex: `0 0 ${width}px`, alignContent: 'center' },
-  align,
+  align: 'left' as const,
 });
 
 /** Props of a flexible column; a zero basis keeps its width independent of its content. */
@@ -291,7 +327,10 @@ export const getRowStyle = (selected: boolean, highlight: string) => ({
   background: selected ? highlight : undefined,
 });
 
-/** The design-system table fills its parent's height; a block parent lets it size to its rows. */
+/**
+ * The design-system table fills its parent's height; a block parent lets it size to its rows. Each table
+ * also passes minHeight: 0, since the design system's 100px minimum leaves a gap under a single row.
+ */
 export const TableBlock = ({ children }: { children: React.ReactNode }) => (
   <div css={{ minWidth: 0, overflowX: 'auto' }}>{children}</div>
 );
@@ -362,6 +401,72 @@ export const CopyIconButton = ({ url, what }: { url: string; what: string }) => 
   </span>
 );
 
+// ===== Lifecycle =====
+
+/** One lifecycle action of a dataset or release; ``<name>`` in the confirmation is the entity's name. */
+export interface LifecycleAction {
+  label: 'Archive' | 'Unarchive' | 'Delete';
+  confirm: string;
+  run: (name: string) => Promise<unknown>;
+}
+
+/** Run a lifecycle action after confirmation; a failure goes to onError, shown below the bar. */
+export const LifecycleButton = ({
+  name,
+  action,
+  disabled,
+  onChanged,
+  onError,
+}: {
+  name: string;
+  action: LifecycleAction;
+  disabled: boolean;
+  onChanged: () => void;
+  onError: (message?: string) => void;
+}) => {
+  const [confirming, setConfirming] = useState(false);
+  const [running, setRunning] = useState(false);
+  const handleConfirmed = async () => {
+    setConfirming(false);
+    setRunning(true);
+    onError(undefined);
+    try {
+      await action.run(name);
+      onChanged();
+    } catch (actionError) {
+      onError(getErrorMessage(actionError));
+    } finally {
+      setRunning(false);
+    }
+  };
+  return (
+    <>
+      <Button
+        componentId="mlflow.deeplore.lifecycle"
+        danger={action.label !== 'Unarchive'}
+        loading={running}
+        disabled={running || disabled}
+        onClick={() => setConfirming(true)}
+      >
+        {action.label}
+      </Button>
+      <Modal
+        componentId="mlflow.deeplore.lifecycle.confirm"
+        visible={confirming}
+        title={`${action.label} ${name}?`}
+        okText={action.label}
+        cancelText="Cancel"
+        onCancel={() => setConfirming(false)}
+        onOk={handleConfirmed}
+      >
+        <p>
+          {action.label} {action.confirm.replaceAll('<name>', name)}
+        </p>
+      </Modal>
+    </>
+  );
+};
+
 // ===== Versions =====
 
 /** One row of a versions table. */
@@ -378,7 +483,7 @@ const VERSION_COLUMNS = {
   version: getFixedColumn(COLUMN_WIDTHS.version),
   changelog: getFlexColumn(),
   time: getFixedColumn(COLUMN_WIDTHS.time),
-  end: getFixedColumn(COLUMN_WIDTHS.end, 'right'),
+  end: getFixedColumn(COLUMN_WIDTHS.end),
 };
 
 /** The versions of one entity, newest first; selecting a row shows that version below the table. */
@@ -396,7 +501,7 @@ export const VersionsTable = ({
   const { theme } = useDesignSystemTheme();
   return (
     <TableBlock>
-      <Table aria-label="Versions" css={{ minWidth: 560 }}>
+      <Table aria-label="Versions" css={{ minWidth: 560, minHeight: 0 }}>
         <TableRow isHeader>
           <TableHeader componentId="mlflow.deeplore.versions.version" {...VERSION_COLUMNS.version}>
             Version
@@ -524,6 +629,19 @@ export const VersionFields = ({
         )}
       </div>
     </div>
+  );
+};
+
+/** The body of a release form, inside the versions section that it temporarily replaces. */
+export const ReleaseFormBody = ({ children }: { children: React.ReactNode }) => {
+  const { theme } = useDesignSystemTheme();
+  return (
+    <section
+      aria-label="Release form"
+      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, minWidth: 0 }}
+    >
+      {children}
+    </section>
   );
 };
 

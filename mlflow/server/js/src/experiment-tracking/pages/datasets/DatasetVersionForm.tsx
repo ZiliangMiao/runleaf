@@ -10,7 +10,7 @@ import {
   BlockHeader,
   FieldLabel,
   FormActions,
-  Panel,
+  ReleaseFormBody,
   VersionFields,
   getErrorMessage,
   getReleaseFormTitle,
@@ -174,7 +174,7 @@ export const DatasetVersionForm = ({
     : 'Check validates the dataset without changing it. Release asks for confirmation.';
 
   return (
-    <Panel label="Release form">
+    <ReleaseFormBody>
       <BlockHeader title={getReleaseFormTitle(dataset.name, !dataset.latest_release)} />
       <Typography.Hint>
         The server checks the dataset, then commits, tags, pushes and registers the version. A released version is never
@@ -305,6 +305,6 @@ export const DatasetVersionForm = ({
         </p>
         <p>Changelog: {change.trim()}</p>
       </Modal>
-    </Panel>
+    </ReleaseFormBody>
   );
 };

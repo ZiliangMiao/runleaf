@@ -1,10 +1,13 @@
-import { renderWithIntl, screen } from '../../../common/utils/TestUtils.react18';
+import userEvent from '@testing-library/user-event';
+import { renderWithIntl, screen, waitFor, within } from '../../../common/utils/TestUtils.react18';
 import { DesignSystemProvider } from '@databricks/design-system';
 import {
   COLUMN_WIDTHS,
   CopyIconButton,
   DownloadIconButton,
-  EntityHeader,
+  LifecycleButton,
+  PageSection,
+  StatusTag,
   getFixedColumn,
   getFlexColumn,
 } from './DeeplorePageUi';
@@ -30,21 +33,64 @@ describe('DeeplorePageUi', () => {
     expect(copy.querySelectorAll('path')).toHaveLength(2);
   });
 
-  test('columns take fixed widths or a zero basis, so content never resizes them', () => {
+  test('columns take fixed widths or a zero basis, so content never resizes them, and all align left', () => {
     expect(getFixedColumn(COLUMN_WIDTHS.time)).toEqual({
       css: { flex: '0 0 168px', alignContent: 'center' },
       align: 'left',
     });
-    expect(getFixedColumn(COLUMN_WIDTHS.size, 'right')).toMatchObject({ css: { flex: '0 0 96px' }, align: 'right' });
+    expect(getFixedColumn(COLUMN_WIDTHS.name)).toMatchObject({ css: { flex: '0 0 200px' }, align: 'left' });
     expect(getFlexColumn(2)).toMatchObject({ css: { flex: '2 1 0', minWidth: 0 }, align: 'left' });
   });
 
-  test('an entity title keeps its actions at the end of the row and shows the full title on hover', () => {
-    renderUi(<EntityHeader title="a-very-long-release-name" actions={<button>Publish new version</button>} />);
-    expect(screen.getByRole('heading', { name: 'a-very-long-release-name' })).toHaveAttribute(
-      'title',
-      'a-very-long-release-name',
+  test('a page section is labelled by its title, which shows in full on hover, with its actions on the bar', () => {
+    renderUi(
+      <PageSection title="Versions of a-very-long-release-name" actions={<button>Release</button>}>
+        <p>content</p>
+      </PageSection>,
     );
-    expect(screen.getByRole('button', { name: 'Publish new version' })).toBeInTheDocument();
+    const section = screen.getByRole('region', { name: 'Versions of a-very-long-release-name' });
+    expect(within(section).getByRole('heading', { name: 'Versions of a-very-long-release-name' })).toHaveAttribute(
+      'title',
+      'Versions of a-very-long-release-name',
+    );
+    expect(within(section).getByRole('button', { name: 'Release' })).toBeInTheDocument();
+    expect(within(section).getByText('content')).toBeInTheDocument();
+  });
+
+  test('statuses read as their tag colors', () => {
+    renderUi(
+      <>
+        <StatusTag status="released" />
+        <StatusTag status="archived" />
+      </>,
+    );
+    expect(screen.getByText('released')).toBeInTheDocument();
+    expect(screen.getByText('archived')).toBeInTheDocument();
+  });
+
+  test('a lifecycle action runs after confirmation and reports a failure', async () => {
+    const run = jest.fn().mockRejectedValueOnce(new Error('still running')).mockResolvedValue({});
+    const onChanged = jest.fn();
+    const onError = jest.fn();
+    renderUi(
+      <LifecycleButton
+        name="deepdet"
+        action={{ label: 'Archive', confirm: 'hides <name> from the list.', run }}
+        disabled={false}
+        onChanged={onChanged}
+        onError={onError}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Archive hides deepdet from the list.');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    await waitFor(() => expect(onError).toHaveBeenLastCalledWith('still running'));
+    expect(run).toHaveBeenCalledWith('deepdet');
+    expect(onChanged).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Archive' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
 });

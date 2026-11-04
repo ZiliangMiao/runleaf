@@ -6,6 +6,7 @@ import { getArtifactLocationUrl, getReleaseArtifactRunUuid } from '../../../comm
 import { DesignSystemProvider } from '@databricks/design-system';
 import ReleasesPage from './ReleasesPage';
 import {
+  archiveRelease,
   fetchReleaseVersion,
   fetchReleaseVersions,
   fetchReleases,
@@ -19,6 +20,7 @@ jest.mock('./releasesApi', () => ({
   fetchReleaseVersions: jest.fn(),
   fetchReleaseVersion: jest.fn(),
   publishReleaseVersion: jest.fn(),
+  archiveRelease: jest.fn(),
 }));
 
 // The artifact viewers fetch real files; the page only has to hand them the release file.
@@ -97,22 +99,49 @@ const renderPage = (entry = '/releases') =>
   );
 
 beforeEach(() => {
-  jest
-    .mocked(fetchReleases)
-    .mockResolvedValue([{ name: 'deepdet', latest: buildVersion('v1.1', 'Retrained weights'), version_count: 2 }]);
+  jest.mocked(fetchReleases).mockResolvedValue([
+    {
+      name: 'deepdet',
+      status: 'released',
+      storage_url: `${ARTIFACTS}/deepdet`,
+      latest: buildVersion('v1.1', 'Retrained weights'),
+      version_count: 2,
+    },
+    {
+      name: 'old-model',
+      status: 'archived',
+      storage_url: `${ARTIFACTS}/old-model`,
+      latest: { ...buildVersion('v3.0', 'Last weights'), name: 'old-model' },
+      version_count: 4,
+    },
+  ]);
   jest.mocked(fetchReleaseVersions).mockImplementation(async (name: string) =>
     name === 'deepdet'
       ? {
           name,
+          archived: false,
           versions: [buildVersion('v1.1', 'Retrained weights'), buildVersion('v1.0', 'First release')],
           next_versions: ['v1.2', 'v2.0'],
         }
-      : { name, versions: [], next_versions: ['v1.0'] },
+      : { name, archived: name === 'old-model', versions: [], next_versions: ['v1.0'] },
   );
   jest.mocked(fetchReleaseVersion).mockResolvedValue(v11);
 });
 
 describe('ReleasesPage', () => {
+  test('splits the page into the release list, the versions and the selected version', async () => {
+    renderPage();
+    const list = await screen.findByRole('region', { name: 'All releases' });
+    const releases = within(list).getByLabelText('Releases');
+    expect(within(releases).getByText('released')).toBeInTheDocument();
+    expect(within(releases).getByText(`${ARTIFACTS}/deepdet`)).toBeInTheDocument();
+    // An archived release stays hidden until asked for.
+    expect(within(releases).queryByText('old-model')).not.toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Versions of deepdet' })).toBeInTheDocument();
+    const version = await screen.findByRole('region', { name: 'deepdet v1.1' });
+    expect(await within(version).findByLabelText('Files')).toBeInTheDocument();
+  });
+
   test('lists releases, versions with their archive and files with their sources', async () => {
     renderPage();
     // The design-system table carries its label on the wrapper around role=table.
@@ -234,6 +263,24 @@ describe('ReleasesPage', () => {
       within(form).getByText('No files yet. Add files from an MLflow run or a GitLab commit.'),
     ).toBeInTheDocument();
     expect(fetchReleaseVersions).toHaveBeenCalledWith('taxon');
+  });
+
+  test('archived releases show on request, and Archive asks before archiving', async () => {
+    jest.mocked(archiveRelease).mockResolvedValue({});
+    renderPage();
+    const versions = await screen.findByRole('region', { name: 'Versions of deepdet' });
+    await userEvent.click(within(versions).getByRole('button', { name: 'Archive' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Archive hides deepdet from the list and stops new versions.');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    await waitFor(() => expect(archiveRelease).toHaveBeenCalledWith('deepdet'));
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show archived' }));
+    const releases = within(screen.getByRole('region', { name: 'All releases' })).getByLabelText('Releases');
+    await userEvent.click(within(releases).getByRole('button', { name: 'old-model' }));
+    const archived = await screen.findByRole('region', { name: 'Versions of old-model' });
+    expect(within(archived).getByRole('button', { name: 'Release' })).toBeDisabled();
+    expect(within(archived).getByRole('button', { name: 'Unarchive' })).toBeEnabled();
   });
 
   test('explains an empty listing and a failed one', async () => {

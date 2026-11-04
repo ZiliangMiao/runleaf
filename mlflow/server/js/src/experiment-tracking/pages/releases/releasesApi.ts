@@ -1,7 +1,8 @@
 /**
  * Release API: response types, then requests to the Deeplore release and GitLab endpoints, then the MLflow
  * endpoints that choose run artifacts as sources.
- * Naming: fetch* reads the tracking server; publish* creates a release version; get* derives a value in memory.
+ * Naming: fetch* reads the tracking server; publish* creates a release version; archive* and unarchive*
+ * change its lifecycle; get* derives a value in memory.
  */
 import { getJson, postJson } from '../../../common/utils/FetchUtils';
 
@@ -39,12 +40,17 @@ export interface ReleaseVersion {
 
 export interface ReleaseSummary {
   name: string;
+  // A release exists once released, so it is released or archived, never unreleased.
+  status: 'released' | 'archived';
+  // Where its versions are stored on the artifact server; null when the artifact root is not HTTP.
+  storage_url: string | null;
   latest: ReleaseVersion;
   version_count: number;
 }
 
 export interface ReleaseVersionListing {
   name: string;
+  archived: boolean;
   versions: ReleaseVersion[];
   // The only versions a new release may take: the next minor, then the next major; v1.0 for a new release.
   next_versions: string[];
@@ -99,8 +105,17 @@ const getDeeploreJson = <T>(path: string, data?: Record<string, string>) =>
 
 const releasePath = (name: string) => `/releases/${encodeURIComponent(name)}`;
 
+/** Every release, archived ones included; the page hides those unless asked. */
 export const fetchReleases = () =>
-  getDeeploreJson<{ releases: ReleaseSummary[] }>('/releases').then((response) => response.releases);
+  getDeeploreJson<{ releases: ReleaseSummary[] }>('/releases', { include_archived: 'true' }).then(
+    (response) => response.releases,
+  );
+
+export const archiveRelease = (name: string) =>
+  postJson({ relativeUrl: `${API}${releasePath(name)}/archive`, data: {} }) as Promise<unknown>;
+
+export const unarchiveRelease = (name: string) =>
+  postJson({ relativeUrl: `${API}${releasePath(name)}/unarchive`, data: {} }) as Promise<unknown>;
 
 export const fetchReleaseVersions = (name: string) =>
   getDeeploreJson<ReleaseVersionListing>(`${releasePath(name)}/versions`);

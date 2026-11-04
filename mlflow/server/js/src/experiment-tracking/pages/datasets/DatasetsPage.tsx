@@ -1,7 +1,7 @@
 /**
  * Datasets page: dataset list, dataset versions, dataset creation, dataset lifecycle, dataset details, then
  * page state.
- * Its layout, labels and actions mirror the Releases page through DeeplorePageUi.
+ * Its three sections, labels and actions mirror the Releases page through DeeplorePageUi.
  * Naming: handle* responds to interactions; get* derives a display value; fetch* reads the server.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -28,15 +28,16 @@ import {
 import { ScrollablePageWrapper } from '../../../common/components/ScrollablePageWrapper';
 import { useSearchParams } from '../../../common/utils/RoutingUtils';
 import {
-  BlockHeader,
   COLUMN_WIDTHS,
-  EntityHeader,
   Field,
   FieldLabel,
   FieldList,
   Identifier,
   KeyButton,
+  LifecycleButton,
   Numeric,
+  PageSection,
+  StatusTag,
   TAG_COLORS,
   TableBlock,
   Timestamp,
@@ -45,6 +46,7 @@ import {
   getFixedColumn,
   getFlexColumn,
   getRowStyle,
+  type LifecycleAction,
   type VersionRow,
 } from '../shared/DeeplorePageUi';
 import { DatasetVersionForm } from './DatasetVersionForm';
@@ -62,7 +64,6 @@ import {
   isReleaseJobActive,
   unarchiveDataset,
   type DatasetMetadata,
-  type DatasetStatus,
   type DatasetSummary,
   type DatasetVersion,
   type ReleaseFinding,
@@ -72,20 +73,15 @@ const QUERY_OPTIONS = { refetchOnWindowFocus: false, retry: false } as const;
 
 // ===== Dataset list =====
 
-const STATUS_TAGS: Record<DatasetStatus, keyof typeof TAG_COLORS> = {
-  released: 'present',
-  unreleased: 'absent',
-  archived: 'archived',
-};
-
-// The last three columns line up with the Releases list and with the versions table.
+// The same columns as the Releases list, with the directory in place of the storage plus what is on disk.
 const DATASET_COLUMNS = {
-  name: getFlexColumn(),
+  name: getFixedColumn(COLUMN_WIDTHS.name),
   status: getFixedColumn(COLUMN_WIDTHS.status),
+  directory: getFlexColumn(),
   units: getFixedColumn(COLUMN_WIDTHS.units),
   version: getFixedColumn(COLUMN_WIDTHS.version),
   time: getFixedColumn(COLUMN_WIDTHS.time),
-  count: getFixedColumn(COLUMN_WIDTHS.end, 'right'),
+  count: getFixedColumn(COLUMN_WIDTHS.end),
 };
 
 /** The release time of a registered version; versions registered from history have none recorded. */
@@ -103,13 +99,16 @@ const DatasetsTable = ({
   const { theme } = useDesignSystemTheme();
   return (
     <TableBlock>
-      <Table aria-label="Datasets" css={{ minWidth: 1100 }}>
+      <Table aria-label="Datasets" css={{ minWidth: 1140, minHeight: 0 }}>
         <TableRow isHeader>
           <TableHeader componentId="mlflow.datasets.list.name" {...DATASET_COLUMNS.name}>
             Dataset
           </TableHeader>
           <TableHeader componentId="mlflow.datasets.list.status" {...DATASET_COLUMNS.status}>
             Status
+          </TableHeader>
+          <TableHeader componentId="mlflow.datasets.list.directory" {...DATASET_COLUMNS.directory}>
+            Directory
           </TableHeader>
           <TableHeader componentId="mlflow.datasets.list.units" {...DATASET_COLUMNS.units}>
             On disk
@@ -142,13 +141,14 @@ const DatasetsTable = ({
                 />
               </TableCell>
               <TableCell {...DATASET_COLUMNS.status}>
-                <Tag
-                  componentId="mlflow.datasets.list.status"
-                  color={TAG_COLORS[STATUS_TAGS[dataset.status]]}
-                  css={{ margin: 0 }}
-                >
-                  {dataset.status}
-                </Tag>
+                <StatusTag status={dataset.status} />
+              </TableCell>
+              <TableCell {...DATASET_COLUMNS.directory}>
+                {dataset.repo ? (
+                  `${dataset.repo}/data/${dataset.name}`
+                ) : (
+                  <Typography.Hint>Repository is unavailable</Typography.Hint>
+                )}
               </TableCell>
               <TableCell {...DATASET_COLUMNS.units} wrapContent={false}>
                 <div css={{ display: 'flex', gap: theme.spacing.xs, overflow: 'hidden' }}>
@@ -231,8 +231,8 @@ const getVersionRow = (view: DatasetVersionView): VersionRow => {
   };
 };
 
-/** The selected version: its changelog, then the metadata.yaml snapshot it was released with. */
-const DatasetVersionDetails = ({ dataset, view }: { dataset: DatasetSummary; view: DatasetVersionView }) => {
+/** Section 3's content: the selected version's fields, from the metadata.yaml it was released with. */
+const DatasetVersionFields = ({ dataset, view }: { dataset: DatasetSummary; view: DatasetVersionView }) => {
   const { theme } = useDesignSystemTheme();
   const metadata: DatasetMetadata | null | undefined = view.release
     ? view.release.metadata
@@ -240,19 +240,21 @@ const DatasetVersionDetails = ({ dataset, view }: { dataset: DatasetSummary; vie
     ? dataset.metadata
     : undefined;
   const hashes = view.release?.hashes ?? getDatasetHashes(metadata);
+  const releaseTime = getReleaseTime(view.release);
   const notAvailable = <Typography.Hint>Not available</Typography.Hint>;
   return (
     <>
-      <BlockHeader title={`${dataset.name} ${view.version}`} />
-      <Typography.Hint>
-        {view.local
-          ? `Working tree: edit data/${dataset.name}/metadata.yaml, then release it.`
-          : view.release
-          ? 'Read-only: metadata.yaml as released with this version.'
-          : 'Released before MLflow recorded releases; only its changelog is kept.'}
-      </Typography.Hint>
+      {view.local && (
+        <Typography.Hint>Working tree: edit data/{dataset.name}/metadata.yaml, then release it.</Typography.Hint>
+      )}
+      {!view.local && !view.release && (
+        <Typography.Hint>Released before MLflow recorded releases; only its changelog is kept.</Typography.Hint>
+      )}
       <FieldList>
         <Field label="Changelog">{view.change ?? <Typography.Hint>No change recorded</Typography.Hint>}</Field>
+        <Field label="Release time">
+          {releaseTime ? <Timestamp ms={releaseTime} /> : <Typography.Hint>Not recorded</Typography.Hint>}
+        </Field>
         {metadata && (
           <>
             <Field label="Released by">
@@ -425,7 +427,7 @@ const DatasetCreateModal = ({
 
 // ===== Dataset lifecycle =====
 
-const LIFECYCLE_ACTIONS = {
+const LIFECYCLE_ACTIONS: Record<'delete' | 'archive' | 'unarchive', LifecycleAction> = {
   delete: {
     label: 'Delete',
     confirm:
@@ -444,69 +446,14 @@ const LIFECYCLE_ACTIONS = {
     confirm: 'restores data/<name> from the latest release with one pushed commit and lists the dataset again.',
     run: unarchiveDataset,
   },
-} as const;
+};
 
 const getLifecycleAction = (dataset: DatasetSummary) =>
   LIFECYCLE_ACTIONS[dataset.status === 'archived' ? 'unarchive' : dataset.status === 'released' ? 'archive' : 'delete'];
 
-/** Delete a never-released dataset, or archive and unarchive a released one; a failure goes to onError. */
-const DatasetLifecycleButton = ({
-  dataset,
-  disabled,
-  onChanged,
-  onError,
-}: {
-  dataset: DatasetSummary;
-  disabled: boolean;
-  onChanged: () => void;
-  onError: (message?: string) => void;
-}) => {
-  const [confirming, setConfirming] = useState(false);
-  const [running, setRunning] = useState(false);
-  const action = getLifecycleAction(dataset);
-  const handleConfirmed = async () => {
-    setConfirming(false);
-    setRunning(true);
-    onError(undefined);
-    try {
-      await action.run(dataset.name);
-      onChanged();
-    } catch (actionError) {
-      onError(getErrorMessage(actionError));
-    } finally {
-      setRunning(false);
-    }
-  };
-  return (
-    <>
-      <Button
-        componentId="mlflow.datasets.lifecycle"
-        danger={action.label !== 'Unarchive'}
-        loading={running}
-        disabled={running || disabled}
-        onClick={() => setConfirming(true)}
-      >
-        {action.label}
-      </Button>
-      <Modal
-        componentId="mlflow.datasets.lifecycle.confirm"
-        visible={confirming}
-        title={`${action.label} ${dataset.name}?`}
-        okText={action.label}
-        cancelText="Cancel"
-        onCancel={() => setConfirming(false)}
-        onOk={handleConfirmed}
-      >
-        <p>
-          {action.label} {action.confirm.replace('<name>', dataset.name)}
-        </p>
-      </Modal>
-    </>
-  );
-};
-
 // ===== Dataset details =====
 
+/** Sections 2 and 3: the versions of one dataset, then the selected version's fields. */
 const DatasetDetails = ({
   dataset,
   releasing,
@@ -524,7 +471,6 @@ const DatasetDetails = ({
   onVersionSelected: (version: string) => void;
   onChanged: () => void;
 }) => {
-  const { theme } = useDesignSystemTheme();
   const [lifecycleError, setLifecycleError] = useState<string>();
   const versions = useQuery(
     ['deeplore-dataset-versions', dataset.name],
@@ -548,95 +494,99 @@ const DatasetDetails = ({
 
   const views = getDatasetVersions(dataset, versions.data ?? []);
   const shownView = views.find((view) => view.version === selectedVersion) ?? views[0];
+  const action = getLifecycleAction(dataset);
 
   return (
-    <section
-      aria-label={`Dataset ${dataset.name}`}
-      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, minWidth: 0 }}
-    >
-      <EntityHeader
-        title={dataset.name}
+    <>
+      <PageSection
+        title={`Versions of ${dataset.name}`}
         actions={
           <>
-            <Button
-              componentId="mlflow.datasets.release.open"
-              type="primary"
-              disabled={releasing || !canRelease}
-              title={canRelease ? undefined : 'Only a dataset with a local repository and metadata.yaml is released'}
-              onClick={() => onReleasingChange(true)}
+            {/* The reason sits on a wrapper: a title on the button would replace its accessible name. */}
+            <span
+              title={
+                dataset.status === 'archived'
+                  ? 'Unarchive the dataset to release a new version'
+                  : canRelease
+                  ? undefined
+                  : 'Only a dataset with a local repository and metadata.yaml is released'
+              }
             >
-              Release
-            </Button>
-            <DatasetLifecycleButton
-              dataset={dataset}
+              <Button
+                componentId="mlflow.datasets.release.open"
+                type="primary"
+                disabled={releasing || !canRelease}
+                onClick={() => onReleasingChange(true)}
+              >
+                Release
+              </Button>
+            </span>
+            <LifecycleButton
+              name={dataset.name}
+              action={action}
               disabled={releasing}
               onChanged={onChanged}
               onError={setLifecycleError}
             />
           </>
         }
-      />
-      {lifecycleError && (
-        <Alert
-          componentId="mlflow.datasets.lifecycle.error"
-          type="error"
-          closable={false}
-          message={`${getLifecycleAction(dataset).label} failed`}
-          description={<span css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{lifecycleError}</span>}
-        />
+      >
+        {lifecycleError && (
+          <Alert
+            componentId="mlflow.datasets.lifecycle.error"
+            type="error"
+            closable={false}
+            message={`${action.label} failed`}
+            description={<span css={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{lifecycleError}</span>}
+          />
+        )}
+        {dataset.error && (
+          <Alert componentId="mlflow.datasets.details.error" type="warning" closable={false} message={dataset.error} />
+        )}
+        {releasing ? (
+          <DatasetVersionForm dataset={dataset} onReleased={onReleased} onCancel={() => onReleasingChange(false)} />
+        ) : (
+          <>
+            {unfinishedVersion && (
+              <Alert
+                componentId="mlflow.datasets.release.unfinished_hint"
+                type="warning"
+                closable={false}
+                message={`Release ${unfinishedVersion} is committed but not registered; open Release to retry it.`}
+              />
+            )}
+            {versions.error && (
+              <Alert
+                componentId="mlflow.datasets.versions.error"
+                type="error"
+                closable={false}
+                message="Unable to load versions"
+                description={getErrorMessage(versions.error)}
+              />
+            )}
+            {versions.isLoading ? (
+              <div role="status">
+                <Spinner size="small" /> Loading versions...
+              </div>
+            ) : views.length ? (
+              <VersionsTable
+                rows={views.map(getVersionRow)}
+                endTitle="Released by"
+                selectedVersion={shownView?.version}
+                onSelect={onVersionSelected}
+              />
+            ) : (
+              <Typography.Hint>No version yet.</Typography.Hint>
+            )}
+          </>
+        )}
+      </PageSection>
+      {!releasing && shownView && (
+        <PageSection title={`${dataset.name} ${shownView.version}`}>
+          <DatasetVersionFields dataset={dataset} view={shownView} />
+        </PageSection>
       )}
-      {dataset.error && (
-        <Alert componentId="mlflow.datasets.details.error" type="warning" closable={false} message={dataset.error} />
-      )}
-      <FieldList>
-        <Field label="Directory">
-          {dataset.repo ? (
-            `${dataset.repo}/data/${dataset.name}`
-          ) : (
-            <Typography.Hint>Repository is unavailable</Typography.Hint>
-          )}
-        </Field>
-      </FieldList>
-      {releasing ? (
-        <DatasetVersionForm dataset={dataset} onReleased={onReleased} onCancel={() => onReleasingChange(false)} />
-      ) : (
-        <>
-          {unfinishedVersion && (
-            <Alert
-              componentId="mlflow.datasets.release.unfinished_hint"
-              type="warning"
-              closable={false}
-              message={`Release ${unfinishedVersion} is committed but not registered; open Release to retry it.`}
-            />
-          )}
-          <BlockHeader title="Versions" />
-          {versions.error && (
-            <Alert
-              componentId="mlflow.datasets.versions.error"
-              type="error"
-              closable={false}
-              message="Unable to load versions"
-              description={getErrorMessage(versions.error)}
-            />
-          )}
-          {versions.isLoading ? (
-            <div role="status">
-              <Spinner size="small" /> Loading versions...
-            </div>
-          ) : views.length ? (
-            <VersionsTable
-              rows={views.map(getVersionRow)}
-              endTitle="Released by"
-              selectedVersion={shownView?.version}
-              onSelect={onVersionSelected}
-            />
-          ) : (
-            <Typography.Hint>No version yet.</Typography.Hint>
-          )}
-          {shownView && <DatasetVersionDetails dataset={dataset} view={shownView} />}
-        </>
-      )}
-    </section>
+    </>
   );
 };
 
@@ -644,6 +594,7 @@ const DatasetDetails = ({
 
 /** List the datasets of known repositories, their versions, and release new versions. */
 const DatasetsPage = () => {
+  const { theme } = useDesignSystemTheme();
   const queryClient = useQueryClient();
   const [notifications, notificationHolder] = useLegacyNotification();
   const [refreshing, setRefreshing] = useState(false);
@@ -669,6 +620,7 @@ const DatasetsPage = () => {
   };
   const handleChanged = useCallback(() => {
     refetchDatasets();
+    queryClient.invalidateQueries(['deeplore-datasets']);
     queryClient.invalidateQueries(['deeplore-dataset-versions']);
   }, [refetchDatasets, queryClient]);
   const handleReleasingChange = useCallback(
@@ -763,9 +715,9 @@ const DatasetsPage = () => {
           <Spinner size="small" /> Loading datasets...
         </div>
       ) : (
-        <>
-          {datasets.data?.repos.length === 0 && (
-            <>
+        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.lg }}>
+          <PageSection title="All datasets">
+            {datasets.data?.repos.length === 0 && (
               <Alert
                 componentId="mlflow.datasets.no_repos"
                 type="info"
@@ -773,16 +725,18 @@ const DatasetsPage = () => {
                 message="No dataset repositories yet"
                 description="Create a dataset and enter the path of an existing Git repository on the MLflow server."
               />
-              <Spacer shrinks={false} />
-            </>
-          )}
-          {listed.length > 0 && (
-            <DatasetsTable datasets={listed} selectedName={selected?.name} onSelect={(name) => handleSelected(name)} />
-          )}
-          {listed.length === 0 && Boolean(datasets.data?.repos.length) && (
-            <Typography.Hint>No datasets found in the known repositories.</Typography.Hint>
-          )}
-          <Spacer shrinks={false} />
+            )}
+            {listed.length > 0 && (
+              <DatasetsTable
+                datasets={listed}
+                selectedName={selected?.name}
+                onSelect={(name) => handleSelected(name)}
+              />
+            )}
+            {listed.length === 0 && Boolean(datasets.data?.repos.length) && (
+              <Typography.Hint>No datasets found in the known repositories.</Typography.Hint>
+            )}
+          </PageSection>
           {selected && (
             <DatasetDetails
               key={selected.name}
@@ -796,7 +750,7 @@ const DatasetsPage = () => {
             />
           )}
           <Spacer shrinks={false} />
-        </>
+        </div>
       )}
     </ScrollablePageWrapper>
   );

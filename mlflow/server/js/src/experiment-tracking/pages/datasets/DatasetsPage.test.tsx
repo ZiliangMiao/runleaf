@@ -77,74 +77,79 @@ beforeEach(() => {
 });
 
 describe('DatasetsPage', () => {
-  test('lists datasets, then the versions of the selected one and the newest version', async () => {
+  test('splits the page into the dataset list, the versions and the selected version', async () => {
     renderPage();
-    const table = await screen.findByLabelText('Datasets');
+    const list = await screen.findByRole('region', { name: 'All datasets' });
+    const table = within(list).getByLabelText('Datasets');
     expect(within(table).getByRole('button', { name: 'fulldive-bg' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(table).getByText('released')).toBeInTheDocument();
+    expect(within(table).getByText('/data/Projects/deepdet-dataset/data/fulldive-bg')).toBeInTheDocument();
     expect(within(table).getByTitle('Directory is missing')).toHaveTextContent('val');
 
-    const details = screen.getByRole('region', { name: 'Dataset fulldive-bg' });
-    const versions = await within(details).findByLabelText('Versions');
+    const versionsSection = screen.getByRole('region', { name: 'Versions of fulldive-bg' });
+    const versions = await within(versionsSection).findByLabelText('Versions');
     const keys = within(versions).getAllByRole('button');
     expect(keys.map((key) => key.textContent)).toEqual(['v1.0.0', 'v0.9.0']);
     expect(keys[0]).toHaveAttribute('aria-pressed', 'true');
     expect(within(versions).getByText('No snapshot')).toBeInTheDocument();
     expect(within(versions).getByText('bld')).toBeInTheDocument();
 
-    expect(within(details).getByRole('heading', { name: 'fulldive-bg v1.0.0' })).toBeInTheDocument();
-    expect(within(details).getByTitle(COMMIT)).toBeInTheDocument();
-    expect(within(details).getByText('fulldive-bg-v1.0.0')).toBeInTheDocument();
-    const hashes = within(details).getByLabelText('Dataset hashes');
+    const version = screen.getByRole('region', { name: 'fulldive-bg v1.0.0' });
+    expect(within(version).getByTitle(COMMIT)).toBeInTheDocument();
+    expect(within(version).getByText('fulldive-bg-v1.0.0')).toBeInTheDocument();
+    const hashes = within(version).getByLabelText('Dataset hashes');
     expect(within(hashes).getByText('a'.repeat(32))).toBeInTheDocument();
     expect(within(hashes).getByText('null')).toBeInTheDocument();
+    expect(screen.queryByText(/Read-only/)).not.toBeInTheDocument();
     // The release form stays closed until Release is pressed.
-    expect(within(details).queryByRole('region', { name: 'Release form' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Release form' })).not.toBeInTheDocument();
   });
 
   test('a version known only from the changelog shows its change and no snapshot', async () => {
     renderPage();
-    const details = await screen.findByRole('region', { name: 'Dataset fulldive-bg' });
-    await userEvent.click(await within(details).findByRole('button', { name: 'v0.9.0' }));
-    expect(await within(details).findByRole('heading', { name: 'fulldive-bg v0.9.0' })).toBeInTheDocument();
+    const versionsSection = await screen.findByRole('region', { name: 'Versions of fulldive-bg' });
+    await userEvent.click(await within(versionsSection).findByRole('button', { name: 'v0.9.0' }));
+    const version = await screen.findByRole('region', { name: 'fulldive-bg v0.9.0' });
     expect(
-      within(details).getByText('Released before MLflow recorded releases; only its changelog is kept.'),
+      within(version).getByText('Released before MLflow recorded releases; only its changelog is kept.'),
     ).toBeInTheDocument();
-    expect(within(details).queryByLabelText('Dataset hashes')).not.toBeInTheDocument();
+    expect(within(version).getByText('hand-made set before MLflow releases')).toBeInTheDocument();
+    expect(within(version).queryByLabelText('Dataset hashes')).not.toBeInTheDocument();
   });
 
   test('Release opens the release form in place of the versions, and Cancel closes it', async () => {
     renderPage();
-    const details = await screen.findByRole('region', { name: 'Dataset fulldive-bg' });
-    const open = within(details).getByRole('button', { name: 'Release' });
+    const versionsSection = await screen.findByRole('region', { name: 'Versions of fulldive-bg' });
+    const open = within(versionsSection).getByRole('button', { name: 'Release' });
     await userEvent.click(open);
-    const form = within(details).getByRole('region', { name: 'Release form' });
+    const form = within(versionsSection).getByRole('region', { name: 'Release form' });
     expect(within(form).getByRole('heading', { name: 'Release a new version of fulldive-bg' })).toBeInTheDocument();
     expect(within(form).getByText('v1.0.1 (patch)')).toBeInTheDocument();
     expect(within(form).getByText('Describe the change to enable checks and releasing.')).toBeInTheDocument();
     expect(within(form).getByRole('button', { name: 'Release' })).toBeDisabled();
-    expect(within(details).queryByLabelText('Versions')).not.toBeInTheDocument();
+    expect(within(versionsSection).queryByLabelText('Versions')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'fulldive-bg v1.0.0' })).not.toBeInTheDocument();
     expect(open).toBeDisabled();
 
     await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
-    expect(within(details).queryByRole('region', { name: 'Release form' })).not.toBeInTheDocument();
-    expect(await within(details).findByLabelText('Versions')).toBeInTheDocument();
+    expect(within(versionsSection).queryByRole('region', { name: 'Release form' })).not.toBeInTheDocument();
+    expect(await within(versionsSection).findByLabelText('Versions')).toBeInTheDocument();
   });
 
-  test('a failed archive is reported below the dataset title, not beside its button', async () => {
+  test('a failed archive is reported below the section bar, not beside its button', async () => {
     jest.mocked(archiveDataset).mockRejectedValue(new Error('job 1 (fulldive-bg v1.0.0) is still running'));
     renderPage();
-    const details = await screen.findByRole('region', { name: 'Dataset fulldive-bg' });
-    await userEvent.click(within(details).getByRole('button', { name: 'Archive' }));
+    const versionsSection = await screen.findByRole('region', { name: 'Versions of fulldive-bg' });
+    await userEvent.click(within(versionsSection).getByRole('button', { name: 'Archive' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Archive' }));
-    expect(await within(details).findByText('Archive failed')).toBeInTheDocument();
-    expect(within(details).getByText('job 1 (fulldive-bg v1.0.0) is still running')).toBeInTheDocument();
-    // The header row is the closest element holding both the title and its action.
-    const heading = within(details).getByRole('heading', { name: 'fulldive-bg' });
-    let headerRow = within(details).getByRole('button', { name: 'Archive' }).parentElement as HTMLElement;
-    while (!headerRow.contains(heading)) {
-      headerRow = headerRow.parentElement as HTMLElement;
+    expect(await within(versionsSection).findByText('Archive failed')).toBeInTheDocument();
+    expect(within(versionsSection).getByText('job 1 (fulldive-bg v1.0.0) is still running')).toBeInTheDocument();
+    // The bar is the closest element holding both the section title and its action.
+    const heading = within(versionsSection).getByRole('heading', { name: 'Versions of fulldive-bg' });
+    let bar = within(versionsSection).getByRole('button', { name: 'Archive' }).parentElement as HTMLElement;
+    while (!bar.contains(heading)) {
+      bar = bar.parentElement as HTMLElement;
     }
-    expect(headerRow).not.toContainElement(within(details).getByText('Archive failed'));
+    expect(bar).not.toContainElement(within(versionsSection).getByText('Archive failed'));
   });
 });

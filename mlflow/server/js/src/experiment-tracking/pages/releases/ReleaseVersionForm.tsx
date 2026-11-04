@@ -30,7 +30,7 @@ import {
   ExternalLink,
   FormActions,
   Numeric,
-  Panel,
+  ReleaseFormBody,
   TAG_COLORS,
   TableBlock,
   VersionFields,
@@ -84,9 +84,9 @@ const getPathError = (path: string, duplicates: Set<string>) => {
 const COLUMNS = {
   path: getFlexColumn(),
   status: getFixedColumn(COLUMN_WIDTHS.status),
-  size: getFixedColumn(COLUMN_WIDTHS.size, 'right'),
+  size: getFixedColumn(COLUMN_WIDTHS.size),
   source: getFlexColumn(),
-  change: getFixedColumn(COLUMN_WIDTHS.end, 'right'),
+  change: getFixedColumn(COLUMN_WIDTHS.end),
 };
 
 const StatusTag = ({ color, children }: { color: keyof typeof TAG_COLORS; children: string }) => (
@@ -116,7 +116,7 @@ const VersionFilesTable = ({
   const addedPaths = new Set(added.map((file) => getPackagePath(file.path)));
   return (
     <TableBlock>
-      <Table aria-label="Files of the new version" css={{ minWidth: 760 }}>
+      <Table aria-label="Files of the new version" css={{ minWidth: 760, minHeight: 0 }}>
         <TableRow isHeader>
           <TableHeader componentId="mlflow.releases.release.files.path" {...COLUMNS.path}>
             Path
@@ -157,7 +157,7 @@ const VersionFilesTable = ({
               <ExternalLink href={file.source} />
             </TableCell>
             <TableCell {...COLUMNS.change}>
-              <div css={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <div css={{ display: 'flex' }}>
                 <Button
                   componentId="mlflow.releases.release.files.remove"
                   size="small"
@@ -313,7 +313,7 @@ export const ReleaseVersionForm = ({
   };
 
   return (
-    <Panel label="Release form">
+    <ReleaseFormBody>
       <BlockHeader title={getReleaseFormTitle(name, !latestVersion)} />
       <Typography.Hint>
         {latestVersion
@@ -424,6 +424,6 @@ export const ReleaseVersionForm = ({
         </p>
         <p css={{ whiteSpace: 'pre-wrap' }}>Changelog: {changelog.trim()}</p>
       </Modal>
-    </Panel>
+    </ReleaseFormBody>
   );
 };
