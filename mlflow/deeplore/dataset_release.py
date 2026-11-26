@@ -28,8 +28,8 @@ A release runs steps 2-8 (step 1 is the caller supplying ``version``,
     7 push       ``dvc push`` first, then an atomic ``git push`` of branch and tag
     8 register   metadata read back from the tag's commit goes to MLflow
 
-Uncommitted changes may sit only under ``data/``. Another dataset's changes,
-staged or not, stay out of the commit and wait for that dataset's own release.
+Release, archive and unarchive commit by pathspec, so uncommitted changes
+outside the dataset, staged or not, stay out of the commit and do not block it.
 
 A unit (``assets``, ``annotations`` or a split) is deleted only when the
 caller lists it: a directory that is merely absent, e.g. in a clone that never
@@ -898,15 +898,16 @@ def _find_remote_head(repo: Path, log: Log) -> tuple[Optional[str], Optional[str
 def check_repository(dataset: Dataset, log: Log) -> list[Finding]:
     """Check the repository can take the release commit and push it.
 
-    Only ``data/`` may hold uncommitted changes, staged or not: each dataset's
-    directory is committed by that dataset's own release, never by this one.
+    Uncommitted changes elsewhere, staged or not, are allowed: every commit
+    names its paths, so they never enter it. The released samples already
+    reproduce the data, so the build scripts need not be committed with them.
 
     Args:
         dataset: The dataset being released.
         log: Receives git command output.
 
     Returns:
-        Findings about the DVC setup, the branch and uncommitted changes.
+        Findings about the DVC setup and the branch.
     """
     findings: list[Finding] = []
     if not (dataset.repo / ".dvc").is_dir():
@@ -940,27 +941,6 @@ def check_repository(dataset: Dataset, log: Log) -> list[Finding]:
             findings.append(
                 Finding(LEVEL_ERROR, "git", "the branch is behind origin; pull before releasing")
             )
-
-    # The second diff catches a change staged and then reverted in the working tree.
-    changed = {
-        path
-        for arguments in (
-            ("diff", "--no-renames", "--name-only", "HEAD"),
-            ("diff", "--no-renames", "--cached", "--name-only"),
-        )
-        for path in run_git(dataset.repo, *arguments, log=log).splitlines()
-    }
-    data_dir = PurePosixPath(DATA_DIR)
-    foreign = sorted(path for path in changed if data_dir not in PurePosixPath(path).parents)
-    if foreign:
-        findings.append(
-            Finding(
-                LEVEL_ERROR,
-                "git",
-                f"{len(foreign)} tracked file(s) outside {DATA_DIR}/ have uncommitted changes, "
-                f"e.g. {', '.join(foreign[:5])}; commit or revert them first",
-            )
-        )
     return findings
 
 
