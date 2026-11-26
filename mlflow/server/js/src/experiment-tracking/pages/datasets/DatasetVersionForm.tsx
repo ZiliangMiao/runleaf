@@ -20,13 +20,12 @@ import {
   fetchDatasetRelease,
   fetchDatasetReleases,
   isReleaseJobActive,
+  POLL_INTERVAL_MS,
   startDatasetRelease,
   type DatasetSummary,
   type ReleaseFinding,
   type ReleaseJob,
 } from './datasetsApi';
-
-const POLL_INTERVAL_MS = 1500;
 
 // ===== Job progress =====
 
@@ -133,7 +132,9 @@ export const DatasetVersionForm = ({
 
   // Only a directory that is gone can be deleted; one left unlisted fails the check instead.
   const missingUnits = DATASET_UNITS.filter((unit) => dataset.units[unit] === false);
-  const unfinishedVersion = dataset.unfinished_version;
+  // Any active job of the dataset, also one restored before its own status loads, is followed, not retried.
+  const releasing = jobIsActive || Boolean(recentJobs.data?.some(isReleaseJobActive));
+  const unfinishedVersion = releasing ? null : dataset.unfinished_version;
   const unfinishedChange = (dataset.metadata?.changelog ?? [])
     .map((entry) => (unfinishedVersion ? entry[unfinishedVersion] : undefined))
     .find(Boolean);
@@ -159,16 +160,15 @@ export const DatasetVersionForm = ({
       setSubmitting(false);
     }
   };
-  const disabled =
-    submitting || jobIsActive || !version || !change.trim() || !dataset.repo || Boolean(unfinishedVersion);
+  const disabled = submitting || releasing || !version || !change.trim() || !dataset.repo || Boolean(unfinishedVersion);
   const status = !dataset.repo
     ? 'A local repository is required to check or release this dataset.'
+    : releasing
+    ? 'A job is running. Wait for it to finish before starting another.'
     : unfinishedVersion
     ? 'The previous release must be registered before the next one can start.'
     : !version
     ? 'No next release version is available.'
-    : jobIsActive
-    ? 'A job is running. Wait for it to finish before starting another.'
     : !change.trim()
     ? 'Describe the change to enable checks and releasing.'
     : 'Check validates the dataset without changing it. Release asks for confirmation.';
@@ -189,7 +189,7 @@ export const DatasetVersionForm = ({
         onChangelogChange={setChange}
         multiline={false}
         placeholder="One line that says what changed in this version"
-        disabled={Boolean(unfinishedVersion) || jobIsActive}
+        disabled={Boolean(unfinishedVersion) || releasing}
         describedBy="datasets-release-status"
       />
       {missingUnits.length > 0 && !unfinishedVersion && (

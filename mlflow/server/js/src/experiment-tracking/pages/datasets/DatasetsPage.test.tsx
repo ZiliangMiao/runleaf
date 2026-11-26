@@ -6,11 +6,13 @@ import { DesignSystemProvider } from '@databricks/design-system';
 import DatasetsPage from './DatasetsPage';
 import {
   archiveDataset,
+  fetchDatasetRelease,
   fetchDatasetReleases,
   fetchDatasetVersions,
   fetchDatasets,
   type DatasetSummary,
   type DatasetVersion,
+  type ReleaseJob,
 } from './datasetsApi';
 
 jest.mock('./datasetsApi', () => ({
@@ -19,6 +21,7 @@ jest.mock('./datasetsApi', () => ({
   fetchDatasetsWithArchived: jest.fn(),
   fetchDatasetVersions: jest.fn(),
   fetchDatasetReleases: jest.fn(),
+  fetchDatasetRelease: jest.fn(),
   archiveDataset: jest.fn(),
 }));
 
@@ -59,6 +62,25 @@ const dataset: DatasetSummary = {
   error: null,
   latest_release: release,
   release_count: 1,
+};
+
+// metadata.yaml already holds v1.1.0, which MLflow has not registered.
+const committed: DatasetSummary = { ...dataset, next_versions: [], unfinished_version: 'v1.1.0' };
+const job: ReleaseJob = {
+  job_id: 'job-1',
+  repo: dataset.repo as string,
+  name: dataset.name,
+  version: 'v1.1.0',
+  change: 'add the hard frames',
+  deletions: [],
+  dry_run: false,
+  status: 'running',
+  steps: { '2': 'done', '3': 'done', '4': 'done', '5': 'done', '6': 'done', '7': 'running' },
+  findings: [],
+  log: '',
+  error: null,
+  created_at: Date.UTC(2026, 10, 26),
+  updated_at: Date.UTC(2026, 10, 26),
 };
 
 const renderPage = () =>
@@ -158,5 +180,43 @@ describe('DatasetsPage', () => {
       bar = bar.parentElement as HTMLElement;
     }
     expect(bar).not.toContainElement(within(versionsSection).getByText('Archive failed'));
+  });
+
+  test('a release still running is followed, not reported as committed but not registered', async () => {
+    jest.mocked(fetchDatasets).mockResolvedValue({ repos: [dataset.repo as string], datasets: [committed] });
+    jest.mocked(fetchDatasetReleases).mockResolvedValue([job]);
+    jest.mocked(fetchDatasetRelease).mockResolvedValue(job);
+    renderPage();
+    const versionsSection = await screen.findByRole('region', { name: 'Versions of fulldive-bg' });
+    const form = await within(versionsSection).findByRole('region', { name: 'Release form' });
+    expect(await within(form).findByText('Release v1.1.0: In progress')).toBeInTheDocument();
+    expect(
+      within(form).getByText('A job is running. Wait for it to finish before starting another.'),
+    ).toBeInTheDocument();
+    expect(within(form).queryByText(/committed but not registered/)).not.toBeInTheDocument();
+
+    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+    expect(
+      await within(versionsSection).findByText('Release v1.1.0 is in progress; open Release to follow it.'),
+    ).toBeInTheDocument();
+    expect(within(versionsSection).queryByText(/committed but not registered/)).not.toBeInTheDocument();
+  });
+
+  test('a release that stopped short is reported as committed but not registered', async () => {
+    jest.mocked(fetchDatasets).mockResolvedValue({ repos: [dataset.repo as string], datasets: [committed] });
+    jest.mocked(fetchDatasetReleases).mockResolvedValue([{ ...job, status: 'failed', error: 'dvc push failed' }]);
+    renderPage();
+    const versionsSection = await screen.findByRole('region', { name: 'Versions of fulldive-bg' });
+    const form = await within(versionsSection).findByRole('region', { name: 'Release form' });
+    expect(await within(form).findByText('Release v1.1.0 is committed but not registered')).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: 'Retry' })).toBeEnabled();
+
+    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+    expect(
+      await within(versionsSection).findByText(
+        'Release v1.1.0 is committed but not registered; open Release to retry it.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(versionsSection).queryByText(/is in progress/)).not.toBeInTheDocument();
   });
 });

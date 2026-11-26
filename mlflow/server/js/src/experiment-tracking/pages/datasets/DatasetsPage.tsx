@@ -4,7 +4,7 @@
  * Its three sections, labels and actions mirror the Releases page through DeeplorePageUi.
  * Naming: handle* responds to interactions; get* derives a display value; fetch* reads the server.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -61,6 +61,7 @@ import {
   fetchDatasetVersions,
   getDatasetHashes,
   isReleaseJobActive,
+  POLL_INTERVAL_MS,
   unarchiveDataset,
   type DatasetMetadata,
   type DatasetSummary,
@@ -462,15 +463,25 @@ const DatasetDetails = ({
     () => fetchDatasetVersions(dataset.name),
     QUERY_OPTIONS,
   );
-  const jobs = useQuery(
-    ['deeplore-dataset-releases', dataset.name],
-    () => fetchDatasetReleases(dataset.name),
-    QUERY_OPTIONS,
-  );
+  // Polled while a job is active, so its end is seen even with the form closed.
+  const jobs = useQuery(['deeplore-dataset-releases', dataset.name], () => fetchDatasetReleases(dataset.name), {
+    ...QUERY_OPTIONS,
+    refetchInterval: (data) => (data?.some(isReleaseJobActive) ? POLL_INTERVAL_MS : false),
+  });
   const canRelease = Boolean(dataset.repo && dataset.metadata) && dataset.status !== 'archived';
   // An active job or an unfinished release opens the form, where it is followed or retried.
-  const activeJobId = jobs.data?.find(isReleaseJobActive)?.job_id;
-  const unfinishedVersion = dataset.unfinished_version;
+  const activeJob = jobs.data?.find(isReleaseJobActive);
+  const activeJobId = activeJob?.job_id;
+  // A release writes the version to metadata.yaml before registering it; only a stopped one is unfinished.
+  const unfinishedVersion = activeJob ? null : dataset.unfinished_version;
+  // Once a job ends the listing is re-read, so a release that stopped short shows as unfinished.
+  const previousActiveJobId = useRef<string>();
+  useEffect(() => {
+    if (previousActiveJobId.current && !activeJobId) {
+      onChanged();
+    }
+    previousActiveJobId.current = activeJobId;
+  }, [activeJobId, onChanged]);
   useEffect(() => {
     if (canRelease && (activeJobId || unfinishedVersion)) {
       onReleasingChange(true);
@@ -532,6 +543,16 @@ const DatasetDetails = ({
           <DatasetVersionForm dataset={dataset} onReleased={onReleased} onCancel={() => onReleasingChange(false)} />
         ) : (
           <>
+            {activeJob && (
+              <Alert
+                componentId="mlflow.datasets.release.active_hint"
+                type="info"
+                closable={false}
+                message={`${activeJob.dry_run ? 'Check' : 'Release'} ${
+                  activeJob.version
+                } is in progress; open Release to follow it.`}
+              />
+            )}
             {unfinishedVersion && (
               <Alert
                 componentId="mlflow.datasets.release.unfinished_hint"

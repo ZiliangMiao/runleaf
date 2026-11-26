@@ -48,6 +48,7 @@ export interface DatasetSummary {
   changelog?: Record<string, string>[];
   next_versions: string[];
   // A version committed locally that MLflow does not hold yet; it is retried, not superseded.
+  // A release in progress writes it before registering it, so it is unfinished only without an active job.
   unfinished_version: string | null;
   error: string | null;
   latest_release: DatasetVersion | null;
@@ -81,6 +82,8 @@ export interface ReleaseJob {
 }
 
 export const isReleaseJobActive = (job?: ReleaseJob) => job?.status === 'pending' || job?.status === 'running';
+
+export const POLL_INTERVAL_MS = 1500;
 
 // ===== Requests =====
 
