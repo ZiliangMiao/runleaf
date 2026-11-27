@@ -3,6 +3,7 @@
 A dataset lives in a git + DVC repository under ``<repo>/data/<name>/``::
 
     metadata.yaml                        release metadata, written only by this module
+    stats.json                           one statistics record per released version; optional
     assets/            assets.dvc        raw data; may be empty
     annotations/       annotations.dvc   optional
     samples/<split>/   samples/<split>.dvc   optional; split is train, val or test
@@ -20,13 +21,14 @@ dependency that the split's ``_reference.json`` must list.
 A release runs steps 2-8 (step 1 is the caller supplying ``version``,
 ``change`` and the units to delete):
 
-    2 check      nothing is modified
+    2 check      nothing is modified; the repository's statistics script runs here
     3 dvc add    one unit per existing directory; a deleted unit loses its pointer
-    4 metadata   version, changelog entry and split hashes into metadata.yaml
-    5 git add    only metadata.yaml, .dvc pointers and DVC's .gitignore files
+    4 metadata   version, changelog entry and split hashes into metadata.yaml;
+                 the version's statistics record appended to stats.json
+    5 git add    only metadata.yaml, stats.json, .dvc pointers and DVC's .gitignore files
     6 commit     those paths as ``dataset(<name>): release <version>, <change>``, plus a tag
     7 push       ``dvc push`` first, then an atomic ``git push`` of branch and tag
-    8 register   metadata read back from the tag's commit goes to MLflow
+    8 register   metadata and stats.json read back from the tag's commit go to MLflow
 
 Release, archive and unarchive commit by pathspec, so uncommitted changes
 outside the dataset, staged or not, stay out of the commit and do not block it.
@@ -36,7 +38,7 @@ caller lists it: a directory that is merely absent, e.g. in a clone that never
 ran ``dvc pull``, fails the check instead of dropping its pointer.
 
 A failure in steps 3-6 rolls everything back: the tag, the commit,
-``metadata.yaml``, the pointers and DVC's ``.gitignore`` files. A failure in
+``metadata.yaml``, ``stats.json``, the pointers and DVC's ``.gitignore`` files. A failure in
 steps 7-8 leaves the local commit and tag in place; releasing the same version
 again resumes at step 7.
 
@@ -46,6 +48,7 @@ Sections:
 - Version: format and succession rules.
 - Samples: sample files, ``_reference.json``, dependency discovery and hashes.
 - Commands: git and dvc subprocesses.
+- Stats: the statistics script and ``stats.json``.
 - Checks: step 2.
 - Release: steps 3-8.
 - Archive: remove or restore a whole dataset directory.
@@ -88,6 +91,7 @@ import yaml
 
 DATA_DIR = "data"
 METADATA_FILE = "metadata.yaml"
+STATS_FILE = "stats.json"
 ASSETS_DIR = "assets"
 ANNOTATIONS_DIR = "annotations"
 SAMPLES_DIR = "samples"
@@ -126,6 +130,11 @@ class Dataset:
         """The dataset's ``metadata.yaml``."""
         return self.root / METADATA_FILE
 
+    @property
+    def stats_path(self) -> Path:
+        """The dataset's ``stats.json``."""
+        return self.root / STATS_FILE
+
     def split_dir(self, split: str) -> Path:
         """One split's samples directory."""
         return self.root / SAMPLES_DIR / split
@@ -154,9 +163,10 @@ def pointer_path(unit_dir: Path) -> Path:
 
 
 def _find_release_files(dataset: Dataset) -> list[Path]:
-    """Every file a release may write: metadata, pointers and DVC's .gitignore files."""
+    """Every file a release may write: metadata, stats, pointers and DVC's .gitignore files."""
     return [
         dataset.metadata_path,
+        dataset.stats_path,
         *(pointer_path(unit_dir) for unit_dir in dataset.unit_dirs),
         dataset.root / ".gitignore",
         dataset.root / SAMPLES_DIR / ".gitignore",
@@ -616,13 +626,16 @@ def build_dir_md5(directory: Path) -> str:
 Log = Callable[[str], None]
 
 
-def run_command(args: list[str], cwd: Path, log: Log) -> str:
+def run_command(
+    args: list[str], cwd: Path, log: Log, extra_env: Optional[dict[str, str]] = None
+) -> str:
     """Run one command to completion and return its standard output.
 
     Args:
         args: Program and arguments.
         cwd: Working directory.
         log: Receives the command line, standard output and standard error.
+        extra_env: Environment variables set on top of this process's.
 
     Returns:
         Standard output, stripped. Standard error is logged separately.
@@ -632,7 +645,7 @@ def run_command(args: list[str], cwd: Path, log: Log) -> str:
     """
     log("$ " + " ".join(args))
     # Output is captured, so a credential prompt would hang unseen.
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(extra_env or {})}
     try:
         completed = subprocess.run(
             args,
@@ -678,6 +691,74 @@ def _succeeds(repo: Path, *args: str) -> bool:
     return True
 
 
+# ===== Stats: the statistics script and stats.json =====
+
+# Fixed for every dataset repository; run from the repository root with the dataset name.
+STATS_SCRIPT = "scripts/stats_dataset.py"
+# Interpreter of the environment that holds the statistics scripts' dependencies.
+STATS_PYTHON_ENV_VAR = "DEEPLORE_DATASET_STATS_PYTHON"
+
+
+def parse_stats(text: str) -> dict[str, dict[str, int]]:
+    """Parse a statistics script's output: chart name -> statistic name -> count.
+
+    Args:
+        text: The script's standard output.
+
+    Returns:
+        The ``stats`` object of one ``stats.json`` record.
+
+    Raises:
+        ValueError: If the text is not JSON of that shape with non-negative
+            integer counts.
+    """
+    stats = json.loads(text)
+    if not isinstance(stats, dict) or not stats:
+        raise ValueError("the output must be a non-empty JSON object of charts")
+    for chart, counts in stats.items():
+        if not chart or not isinstance(counts, dict) or not counts:
+            raise ValueError(f"chart {chart!r} must be a named, non-empty JSON object")
+        for statistic, count in counts.items():
+            if not statistic or type(count) is not int or count < 0:
+                raise ValueError(
+                    f"{chart}.{statistic} must be a named non-negative integer, got {count!r}"
+                )
+    return stats
+
+
+def run_stats_script(dataset: Dataset, log: Log) -> dict[str, dict[str, int]]:
+    """Run the repository's statistics script for one dataset.
+
+    Args:
+        dataset: The dataset being released.
+        log: Receives the command line and its output.
+
+    Returns:
+        The parsed ``stats`` object.
+
+    Raises:
+        ReleaseError: If the script fails.
+        ValueError: If its output is not a ``stats`` object.
+    """
+    python = os.environ.get(STATS_PYTHON_ENV_VAR, sys.executable)
+    # The repository root on the path lets the script import the repository's packages.
+    output = run_command(
+        [python, STATS_SCRIPT, "--name", dataset.name],
+        dataset.repo,
+        log,
+        extra_env={"PYTHONPATH": str(dataset.repo)},
+    )
+    return parse_stats(output)
+
+
+def write_stats_record(dataset: Dataset, version: str, stats: dict[str, dict[str, int]]) -> None:
+    """Append one version's record to ``stats.json``, creating the file when absent."""
+    path = dataset.stats_path
+    records = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+    records.append({"version": version, "stats": stats})
+    path.write_text(json.dumps(records, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 # ===== Checks: step 2, nothing is modified =====
 
 LEVEL_ERROR = "error"
@@ -690,8 +771,8 @@ class Finding:
 
     Attributes:
         level: ``error`` blocks the release; ``warning`` is shown and passed over.
-        check: The check that produced it: version, git, layout, samples, reference
-            or overlap.
+        check: The check that produced it: version, git, layout, samples, reference,
+            overlap or stats.
         message: What is wrong and, where possible, how to fix it.
     """
 
@@ -1153,6 +1234,63 @@ def check_split_overlap(dataset: Dataset, splits: list[str]) -> list[Finding]:
     return findings
 
 
+def check_stats(
+    dataset: Dataset, metadata: dict[str, Any], log: Log
+) -> tuple[list[Finding], Optional[dict[str, dict[str, int]]]]:
+    """Run the statistics script and verify ``stats.json`` kept its released records.
+
+    Args:
+        dataset: The dataset being released.
+        metadata: The dataset's current ``metadata.yaml``.
+        log: Receives the script's command line and output.
+
+    Returns:
+        The findings and the ``stats`` object step 4 appends; ``None`` when the
+        repository has no statistics script or the check failed.
+    """
+    findings: list[Finding] = []
+    relative = dataset.relative(dataset.stats_path)
+    if dataset.stats_path.is_file():
+        previous = metadata.get("version")
+        released = f"{dataset.tag(previous)}:{relative}" if previous else None
+        if released is None or not _succeeds(dataset.repo, "cat-file", "-e", released):
+            findings.append(
+                Finding(
+                    LEVEL_ERROR,
+                    "stats",
+                    f"{relative} exists but the previous release does not hold it; only a "
+                    "release writes this file, remove it",
+                )
+            )
+        elif run_git(dataset.repo, "show", released, log=lambda line: None) != (
+            dataset.stats_path.read_text(encoding="utf-8").strip()
+        ):
+            findings.append(
+                Finding(
+                    LEVEL_ERROR,
+                    "stats",
+                    f"{relative} differs from {released}; released records must not change, "
+                    f"restore it with `git checkout {dataset.tag(previous)} -- {relative}`",
+                )
+            )
+    if not (dataset.repo / STATS_SCRIPT).is_file():
+        findings.append(
+            Finding(
+                LEVEL_WARNING,
+                "stats",
+                f"{STATS_SCRIPT} does not exist in the repository; this version gets no statistics",
+            )
+        )
+        return findings, None
+    log(f"computing statistics with {STATS_SCRIPT}")
+    try:
+        stats = run_stats_script(dataset, log)
+    except (ReleaseError, ValueError) as error:
+        findings.append(Finding(LEVEL_ERROR, "stats", f"{STATS_SCRIPT}: {error}"))
+        return findings, None
+    return findings, stats
+
+
 def check_release(
     dataset: Dataset,
     version: str,
@@ -1161,7 +1299,7 @@ def check_release(
     log: Log,
     deletions: Sequence[str] = (),
     archived: bool = False,
-) -> list[Finding]:
+) -> tuple[list[Finding], Optional[dict[str, dict[str, int]]]]:
     """Run every pre-release check without modifying the repository.
 
     Args:
@@ -1174,14 +1312,15 @@ def check_release(
         archived: Whether MLflow marks the dataset as archived.
 
     Returns:
-        All findings, errors and warnings alike.
+        All findings, errors and warnings alike, and the ``stats`` object for
+        step 4, ``None`` when the version gets no statistics.
     """
     if not dataset.root.is_dir():
-        return [Finding(LEVEL_ERROR, "layout", f"{dataset.root} does not exist")]
+        return [Finding(LEVEL_ERROR, "layout", f"{dataset.root} does not exist")], None
     try:
         metadata = read_metadata(dataset.metadata_path)
     except ReleaseError as error:
-        return [Finding(LEVEL_ERROR, "layout", str(error))]
+        return [Finding(LEVEL_ERROR, "layout", str(error))], None
 
     findings = [
         *check_change(change),
@@ -1200,7 +1339,9 @@ def check_release(
         log(f"checking split {split}: sample files, references and digests")
         findings.extend(check_split(dataset, split))
     findings.extend(check_split_overlap(dataset, splits))
-    return findings
+    stats_findings, stats = check_stats(dataset, metadata, log)
+    findings.extend(stats_findings)
+    return findings, stats
 
 
 # ===== Release: steps 3-8 =====
@@ -1315,9 +1456,12 @@ def build_record(dataset: Dataset, version: str, released_by: str, log: Log) -> 
         log: Receives git command output.
 
     Returns:
-        The registration record: metadata fields, the git coordinates and the releaser.
+        The registration record: metadata fields, the ``stats.json`` snapshot
+        (``None`` when the commit has none), the git coordinates and the releaser.
     """
     tag = dataset.tag(version)
+    committed_stats = f"{tag}:{dataset.relative(dataset.stats_path)}"
+    has_stats = _succeeds(dataset.repo, "cat-file", "-e", committed_stats)
     committed = run_git(
         dataset.repo, "show", f"{tag}:{dataset.relative(dataset.metadata_path)}", log=log
     )
@@ -1331,6 +1475,9 @@ def build_record(dataset: Dataset, version: str, released_by: str, log: Log) -> 
         "change": changes.get(version, ""),
         "hashes": parse_hashes(metadata),
         "metadata": metadata,
+        "stats": json.loads(run_git(dataset.repo, "show", committed_stats, log=log))
+        if has_stats
+        else None,
         "git_repo": run_git(dataset.repo, "remote", "get-url", "origin", log=log),
         "git_tag": tag,
         "git_commit": run_git(dataset.repo, "rev-parse", f"{tag}^{{commit}}", log=log),
@@ -1346,7 +1493,7 @@ def _release_rollback(
     log: Log,
     staged_tree: Optional[str] = None,
 ) -> None:
-    """Undo steps 3-6: the tag, the commit and every release file.
+    """Undo steps 3-6: the tag, the commit and every release file, ``stats.json`` included.
 
     Data that ``dvc add`` moved into the cache stays there; the next release
     reuses it.
@@ -1375,6 +1522,7 @@ def _release_commit(
     version: str,
     change: str,
     deletions: Sequence[str],
+    stats: Optional[dict[str, dict[str, int]]],
     skip_hooks: bool,
     on_step: OnStep,
     log: Log,
@@ -1407,6 +1555,8 @@ def _release_commit(
         write_metadata(
             dataset.metadata_path, build_released_metadata(metadata, version, change, hashes)
         )
+        if stats is not None:
+            write_stats_record(dataset, version, stats)
         on_step(4, STEP_DONE)
 
         step = 5
@@ -1497,11 +1647,12 @@ def release_dataset(
         if resumed:
             log(f"{dataset.tag(version)} is already committed and tagged locally; resuming at push")
             findings: list[Finding] = []
+            stats = None
             for step in range(2, 7):
                 on_step(step, STEP_SKIPPED)
         else:
             on_step(2, STEP_RUNNING)
-            findings = check_release(
+            findings, stats = check_release(
                 dataset, version, change, registered_versions, log, deletions, archived
             )
             errors = [finding for finding in findings if finding.level == LEVEL_ERROR]
@@ -1518,7 +1669,7 @@ def release_dataset(
         if dry_run:
             return result
         if not resumed:
-            _release_commit(dataset, version, change, deletions, skip_hooks, on_step, log)
+            _release_commit(dataset, version, change, deletions, stats, skip_hooks, on_step, log)
 
         try:
             on_step(7, STEP_RUNNING)

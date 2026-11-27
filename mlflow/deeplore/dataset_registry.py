@@ -86,7 +86,7 @@ class SqlDatasetEntry(_Base):
 class SqlDatasetVersion(_Base):
     """One immutable dataset version with any available release provenance.
 
-    Owns the released metadata snapshot and its git coordinates. It does not
+    Owns the released metadata and stats snapshots and its git coordinates. It does not
     own the dataset's files or any link to MLflow runs.
     """
 
@@ -99,6 +99,8 @@ class SqlDatasetVersion(_Base):
     hashes = Column(Text, nullable=False)
     # JSON: metadata.yaml as committed under the release tag.
     metadata_json = Column(Text, nullable=False)
+    # JSON: stats.json as committed under the release tag; null when the commit has none.
+    stats_json = Column(Text)
     git_repo = Column(String(1024))
     git_tag = Column(String(512))
     git_commit = Column(String(64))
@@ -115,6 +117,7 @@ class SqlDatasetVersion(_Base):
             "change": self.change,
             "hashes": json.loads(self.hashes),
             "metadata": json.loads(self.metadata_json),
+            "stats": json.loads(self.stats_json) if self.stats_json else None,
             "git_repo": self.git_repo,
             "git_tag": self.git_tag,
             "git_commit": self.git_commit,
@@ -189,7 +192,7 @@ class SqlDatasetChangelog(_Base):
 _initialized_engines: set[int] = set()
 # Columns added after their table first shipped: table -> column -> DDL type.
 _ADDED_COLUMNS: dict[str, dict[str, str]] = {
-    "deeplore_dataset_versions": {"released_by": "VARCHAR(256)"},
+    "deeplore_dataset_versions": {"released_by": "VARCHAR(256)", "stats_json": "TEXT"},
     "deeplore_dataset_release_jobs": {"deletions": "TEXT"},
 }
 
@@ -417,7 +420,8 @@ def register_dataset_version(store: Any, record: dict) -> dict:
     Args:
         store: The tracking server's SQL store.
         record: ``name``, ``version``, ``change``, ``hashes``, ``metadata``,
-            ``git_repo``, ``git_tag`` and ``git_commit``, optionally ``released_by``.
+            ``git_repo``, ``git_tag`` and ``git_commit``, optionally ``released_by``
+            and ``stats``, the ``stats.json`` snapshot.
 
     Returns:
         The stored row.
@@ -484,6 +488,8 @@ def register_dataset_version(store: Any, record: dict) -> dict:
         row.change = record["change"]
         row.hashes = json.dumps(record["hashes"])
         row.metadata_json = json.dumps(metadata)
+        if record.get("stats") is not None:
+            row.stats_json = json.dumps(record["stats"])
         row.git_repo = record["git_repo"]
         row.git_tag = record["git_tag"]
         row.git_commit = record["git_commit"]

@@ -25,6 +25,8 @@ Server environment:
     DEEPLORE_DATASET_REPOS            initial repository roots, ``os.pathsep`` separated
     DEEPLORE_DATASET_SKIP_GIT_HOOKS   ``true`` to commit with ``--no-verify`` when the
                                       server cannot run a repository's git hooks
+    DEEPLORE_DATASET_STATS_PYTHON     interpreter that runs a repository's statistics script
+                                      (default: the server's own)
 
 The release process needs ``git`` and ``dvc`` on ``PATH`` and credentials for
 both remotes. Like the rest of MLflow these endpoints are unauthenticated.
