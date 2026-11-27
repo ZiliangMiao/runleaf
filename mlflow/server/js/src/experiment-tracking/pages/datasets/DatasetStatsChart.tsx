@@ -8,68 +8,54 @@ import { RUNS_COLOR_PALETTE } from '../../../common/color-palette';
 import { LazyPlot } from '../../components/LazyPlot';
 import type { DatasetStatsRecord } from './datasetsApi';
 
-// Share of one version's slot on the x axis that its bars fill.
-const GROUP_WIDTH = 0.8;
-
 /** Chart names in order of first appearance across the records. */
 export const getStatsChartNames = (records: DatasetStatsRecord[]) => [
   ...new Set(records.flatMap((record) => Object.keys(record.stats))),
 ];
 
 /**
- * Plotly traces of one chart: per statistic a bar for every version and a line through the bars.
- * Versions sit at integer x positions and bars are placed by hand, so the line meets each bar's center.
- * A version without the statistic gets null, which leaves its bar and that stretch of the line empty.
+ * Plotly traces of one chart: one bar trace per statistic, holding a bar for every version.
+ * The two-level x value (statistic, version) clusters the bars by statistic and labels each bar with its version.
+ * A version without the statistic gets null, which keeps its slot in the cluster and leaves the bar empty.
+ * A hidden statistic keeps its legend item but carries no data, so the x axis drops its cluster.
  */
-export const getStatsTraces = (records: DatasetStatsRecord[], chart: string) => {
+export const getStatsTraces = (records: DatasetStatsRecord[], chart: string, hidden: string[]) => {
   const statistics = [...new Set(records.flatMap((record) => Object.keys(record.stats[chart] ?? {})))];
-  const width = GROUP_WIDTH / statistics.length;
-  return statistics.flatMap((statistic, index) => {
-    const x = records.map((_, position) => position + (index - (statistics.length - 1) / 2) * width);
-    const y = records.map((record) => record.stats[chart]?.[statistic] ?? null);
-    const color = RUNS_COLOR_PALETTE[index % RUNS_COLOR_PALETTE.length];
-    return [
-      {
-        type: 'bar',
-        name: statistic,
-        legendgroup: statistic,
-        x,
-        y,
-        width,
-        marker: { color, opacity: 0.7 },
-        customdata: records.map((record) => record.version),
-        hovertemplate: `%{customdata}<br>${statistic}: %{y}<extra></extra>`,
-      },
-      {
-        type: 'scatter',
-        mode: 'lines+markers',
-        name: statistic,
-        legendgroup: statistic,
-        showlegend: false,
-        x,
-        y,
-        connectgaps: false,
-        line: { color, width: 2 },
-        marker: { color, size: 7 },
-        hoverinfo: 'skip',
-      },
-    ];
-  });
+  const versions = records.map((record) => record.version);
+  return statistics.map((statistic, index) => ({
+    type: 'bar',
+    name: statistic,
+    ...(hidden.includes(statistic)
+      ? { visible: 'legendonly', x: [[null], [null]], y: [null] }
+      : {
+          x: [versions.map(() => statistic), versions],
+          y: records.map((record) => record.stats[chart]?.[statistic] ?? null),
+        }),
+    marker: { color: RUNS_COLOR_PALETTE[index % RUNS_COLOR_PALETTE.length], opacity: 0.7 },
+    hovertemplate: `%{x[1]}<br>${statistic}: %{y}<extra></extra>`,
+  }));
 };
 
-/** The charts of a stats.json snapshot; the buttons above the plot switch between them. */
+/**
+ * The charts of a stats.json snapshot; the buttons above the plot switch between them.
+ * A click on a legend item hides or restores that statistic's cluster.
+ */
 export const DatasetStatsChart = ({ records }: { records: DatasetStatsRecord[] }) => {
   const { theme } = useDesignSystemTheme();
   const charts = getStatsChartNames(records);
   const [selected, setSelected] = useState(charts[0]);
   const chart = charts.includes(selected) ? selected : charts[0];
+  const [hidden, setHidden] = useState<string[]>([]);
   return (
     <>
       <SegmentedControlGroup
         componentId="mlflow.datasets.stats.chart"
         name="Statistics chart"
         value={chart}
-        onChange={({ target }) => setSelected(target.value)}
+        onChange={({ target }) => {
+          setSelected(target.value);
+          setHidden([]);
+        }}
       >
         {charts.map((name) => (
           <SegmentedControlButton key={name} value={name}>
@@ -79,29 +65,32 @@ export const DatasetStatsChart = ({ records }: { records: DatasetStatsRecord[] }
       </SegmentedControlGroup>
       <LazyPlot
         css={{ width: '100%', height: 360 }}
-        data={getStatsTraces(records, chart)}
+        data={getStatsTraces(records, chart, hidden)}
         layout={{
           autosize: true,
-          margin: { t: 16, r: 16, b: 48, l: 72 },
+          margin: { t: 16, r: 16, b: 72, l: 72 },
           barmode: 'overlay',
           hovermode: 'closest',
           showlegend: true,
-          legend: { orientation: 'h', y: -0.2 },
+          legend: { orientation: 'h', y: -0.3 },
           paper_bgcolor: 'transparent',
           plot_bgcolor: 'transparent',
           font: { color: theme.colors.textPrimary },
-          xaxis: {
-            title: { text: 'Version' },
-            tickmode: 'array',
-            tickvals: records.map((_, position) => position),
-            ticktext: records.map((record) => record.version),
-            range: [-0.5, records.length - 0.5],
-            fixedrange: true,
-          },
+          xaxis: { type: 'multicategory', fixedrange: true, dividercolor: theme.colors.border },
           yaxis: { title: { text: 'Count' }, rangemode: 'tozero', gridcolor: theme.colors.border },
         }}
         config={{ displayModeBar: false, responsive: true }}
         useResizeHandler
+        // Returning false stops Plotly's own toggle, which would keep the hidden cluster's slot on the x axis.
+        onLegendClick={({ data, curveNumber }: { data: { name: string }[]; curveNumber: number }) => {
+          const statistic = data[curveNumber].name;
+          // react-plotly.js keeps the first handler it was given, so the current state is read in the updater.
+          setHidden((current) =>
+            current.includes(statistic) ? current.filter((name) => name !== statistic) : [...current, statistic],
+          );
+          return false;
+        }}
+        onLegendDoubleClick={() => false}
       />
     </>
   );
