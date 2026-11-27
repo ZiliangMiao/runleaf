@@ -44,6 +44,7 @@ const release: DatasetVersion = {
   change: 'initial background benchmark',
   hashes: metadata.hashes,
   metadata,
+  stats: null,
   git_repo: '/data/Projects/deepdet-dataset',
   git_tag: 'fulldive-bg-v1.0.0',
   git_commit: COMMIT,

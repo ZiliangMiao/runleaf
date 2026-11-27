@@ -1,7 +1,8 @@
 /**
  * Datasets page: dataset list, dataset versions, dataset creation, dataset lifecycle, dataset details, then
  * page state.
- * Its three sections, labels and actions mirror the Releases page through DeeplorePageUi.
+ * Its first three sections, labels and actions mirror the Releases page through DeeplorePageUi; a fourth
+ * holds the statistics of the latest registered version.
  * Naming: handle* responds to interactions; get* derives a display value; fetch* reads the server.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -48,6 +49,7 @@ import {
   type LifecycleAction,
   type VersionRow,
 } from '../shared/DeeplorePageUi';
+import { DatasetStatsChart } from './DatasetStatsChart';
 import { DatasetVersionForm } from './DatasetVersionForm';
 import {
   DATASET_SPLITS,
@@ -439,7 +441,7 @@ const getLifecycleAction = (dataset: DatasetSummary) =>
 
 // ===== Dataset details =====
 
-/** Sections 2 and 3: the versions of one dataset, then the selected version's fields. */
+/** Sections 2 to 4: the versions of one dataset, the selected version's fields, then the statistics. */
 const DatasetDetails = ({
   dataset,
   releasing,
@@ -592,6 +594,12 @@ const DatasetDetails = ({
           <DatasetVersionFields dataset={dataset} view={shownView} />
         </PageSection>
       )}
+      {/* The snapshot registered with the latest version, never the working tree's stats.json. */}
+      {dataset.latest_release?.stats?.length ? (
+        <PageSection title="Statistics">
+          <DatasetStatsChart records={dataset.latest_release.stats} />
+        </PageSection>
+      ) : null}
     </>
   );
 };

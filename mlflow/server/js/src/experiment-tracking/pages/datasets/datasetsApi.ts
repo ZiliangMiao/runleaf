@@ -25,12 +25,20 @@ export interface DatasetMetadata {
   changelog?: Record<string, string>[];
 }
 
+// One record of stats.json: chart name -> statistic name -> count.
+export interface DatasetStatsRecord {
+  version: string;
+  stats: Record<string, Record<string, number>>;
+}
+
 export interface DatasetVersion {
   name: string;
   version: string;
   change: string | null;
   hashes: DatasetHashes;
   metadata: DatasetMetadata;
+  // stats.json as committed with this version; null when the release has none.
+  stats: DatasetStatsRecord[] | null;
   git_repo: string | null;
   git_tag: string | null;
   git_commit: string | null;
