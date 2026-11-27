@@ -1,6 +1,6 @@
 # Tracking server image able to release datasets: the stock MLflow image plus
-# git, an ssh client and dvc, nvitop for the hardware page and netron for the
-# model viewer.
+# git, an ssh client and dvc, nvitop for the hardware page, netron for the
+# model viewer and the environment that runs dataset statistics scripts.
 #
 #   docker build -f deploy/local/Dockerfile.datasets -t deeplore-mlflow-tracking:3.1.4-datasets deploy/local
 FROM ghcr.io/mlflow/mlflow:v3.1.4
@@ -22,3 +22,15 @@ RUN sed -i -e '/^deb /d' -e 's|^# deb |deb |' /etc/apt/sources.list \
 
 # The server imports both, so they share MLflow's environment.
 RUN pip install --no-cache-dir "nvitop==1.7.1" "netron==9.3.1"
+
+# Dataset statistics scripts (<repo>/scripts/stats_dataset.py, release step 2)
+# run in their own venv, so a dataset repository's dependencies cannot disturb
+# MLflow's. Third-party packages are installed here; the first-party
+# deeplore_core and deeplore_taxon are read from the checkouts the compose file
+# mounts under /data/Projects, like the editable installs on the host.
+RUN python -m venv /opt/dataset-stats \
+    && /opt/dataset-stats/bin/pip install --no-cache-dir \
+        "numpy>=1.24" "pandas>=2.0" "Pillow>=10.0" "pycocotools>=2.0.7" "PyYAML>=6.0" \
+        "tqdm>=4.65" "requests>=2.31" "python-dotenv>=1.0" "beautifulsoup4>=4.12" "PyMuPDF>=1.23" \
+    && printf '%s\n' /data/Projects/deeplore-core/src /data/Projects/deeplore-taxon \
+        > /opt/dataset-stats/lib/python3.10/site-packages/deeplore.pth

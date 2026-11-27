@@ -37,6 +37,8 @@ services:
       DEEPLORE_DATASET_REPOS: /data/Projects/deepdet-dataset     # os.pathsep-separated roots
       # The repo's pre-commit hook needs the dataset toolchain, absent from this image.
       DEEPLORE_DATASET_SKIP_GIT_HOOKS: "true"
+      # Interpreter of the image's statistics venv (Dockerfile.datasets).
+      DEEPLORE_DATASET_STATS_PYTHON: /opt/dataset-stats/bin/python
       # --- hardware page ---
       # label=path: the host's / holds the mounted .gitconfig, its /data holds /data/Projects.
       DEEPLORE_HARDWARE_DISKS: /=/home/bld/.gitconfig:/data=/data/Projects
