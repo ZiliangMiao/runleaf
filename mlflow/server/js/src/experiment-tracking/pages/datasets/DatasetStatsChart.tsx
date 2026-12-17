@@ -8,9 +8,12 @@ import { RUNS_COLOR_PALETTE } from '../../../common/color-palette';
 import { LazyPlot } from '../../components/LazyPlot';
 import type { DatasetStatsRecord } from './datasetsApi';
 
-/** Chart names in order of first appearance across the records. */
+/** Records newest first, so the latest stats.json record sets the order of charts and statistics. */
+const getNewestFirst = (records: DatasetStatsRecord[]) => [...records].reverse();
+
+/** Chart names in the key order of the latest record, then those only older records have. */
 export const getStatsChartNames = (records: DatasetStatsRecord[]) => [
-  ...new Set(records.flatMap((record) => Object.keys(record.stats))),
+  ...new Set(getNewestFirst(records).flatMap((record) => Object.keys(record.stats))),
 ];
 
 /**
@@ -20,7 +23,9 @@ export const getStatsChartNames = (records: DatasetStatsRecord[]) => [
  * A hidden statistic keeps its legend item but carries no data, so the x axis drops its cluster.
  */
 export const getStatsTraces = (records: DatasetStatsRecord[], chart: string, hidden: string[]) => {
-  const statistics = [...new Set(records.flatMap((record) => Object.keys(record.stats[chart] ?? {})))];
+  const statistics = [
+    ...new Set(getNewestFirst(records).flatMap((record) => Object.keys(record.stats[chart] ?? {}))),
+  ];
   const versions = records.map((record) => record.version);
   return statistics.map((statistic, index) => ({
     type: 'bar',
@@ -70,7 +75,8 @@ export const DatasetStatsChart = ({ records }: { records: DatasetStatsRecord[] }
           autosize: true,
           margin: { t: 16, r: 16, b: 72, l: 72 },
           barmode: 'overlay',
-          hovermode: 'closest',
+          // Hovering anywhere in a bar's column shows its value, so a bar dwarfed by another statistic is still readable.
+          hovermode: 'x',
           showlegend: true,
           legend: { orientation: 'h', y: -0.3 },
           paper_bgcolor: 'transparent',

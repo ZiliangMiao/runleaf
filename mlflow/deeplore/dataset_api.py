@@ -51,7 +51,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Optional
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, current_app, jsonify, request
 
 from mlflow.deeplore import dataset_registry as registry
 from mlflow.deeplore.dataset_release import (
@@ -382,6 +382,16 @@ def build_dataset_summary(
     return summary
 
 
+def build_ordered_json(body: dict[str, Any]) -> Response:
+    """Serialize a response body that carries stats.json snapshots, keeping their key order.
+
+    jsonify sorts keys, which would reorder the stats charts and their clusters away from stats.json.
+    """
+    return current_app.response_class(
+        current_app.json.dumps(body, sort_keys=False), mimetype="application/json"
+    )
+
+
 def handle_list_datasets() -> Response:
     """List the datasets of known repositories with their registry state.
 
@@ -438,19 +448,18 @@ def handle_list_datasets() -> Response:
         except ValueError as error:
             dataset["changelog"] = persisted
             dataset["error"] = f"invalid changelog: {error}"
-    return jsonify({"repos": [str(repo) for repo in repos], "datasets": datasets})
+    return build_ordered_json({"repos": [str(repo) for repo in repos], "datasets": datasets})
 
 
 def handle_list_dataset_versions(name: str) -> Response:
     """List one dataset's registered versions, newest first, and whether it is archived."""
     store = _get_store()
     entry = registry.get_dataset(store, name)
-    return jsonify(
-        {
-            "versions": registry.list_dataset_versions(store, name),
-            "archived": bool(entry and entry["archived"]),
-        }
-    )
+    body = {
+        "versions": registry.list_dataset_versions(store, name),
+        "archived": bool(entry and entry["archived"]),
+    }
+    return build_ordered_json(body)
 
 
 def handle_register_dataset_version() -> Response:
