@@ -63,6 +63,9 @@ services:
       # Same path as on the host: metadata.yaml and the registry record absolute paths.
       - /data/Projects:/data/Projects
       - /data/cache/bld/dvc:/data/cache/bld/dvc
+      # NAS share over NFS on the host; the dataset repositories' local dvc
+      # remotes point here, which uploads many small files far faster than ssh.
+      - /mnt/nas/AI:/mnt/nas/AI
       - /home/bld/.ssh:/home/bld/.ssh:ro
       - /home/bld/.gitconfig:/home/bld/.gitconfig:ro
       # --- hardware page ---
