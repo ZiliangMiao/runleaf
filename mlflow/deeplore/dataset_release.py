@@ -4,6 +4,8 @@ A dataset lives in a git + DVC repository under ``<repo>/data/<name>/``::
 
     metadata.yaml                        release metadata, written only by this module
     stats.json                           one statistics record per released version; optional
+    invalid_registry.json                excluded files; optional, committed by releases
+    split_registry.json                  split of every sample; optional, committed by releases
     assets/            assets.dvc        raw data; may be empty
     annotations/       annotations.dvc   optional
     samples/<split>/   samples/<split>.dvc   optional; split is train, val or test
@@ -25,7 +27,8 @@ A release runs steps 2-8 (step 1 is the caller supplying ``version``,
     3 dvc add    one unit per existing directory; a deleted unit loses its pointer
     4 metadata   version, changelog entry and split hashes into metadata.yaml;
                  the version's statistics record appended to stats.json
-    5 git add    only metadata.yaml, stats.json, .dvc pointers and DVC's .gitignore files
+    5 git add    only metadata.yaml, stats.json, the registries, .dvc pointers and DVC's
+                 .gitignore files
     6 commit     those paths as ``dataset(<name>): release <version>, <change>``, plus a tag
     7 push       ``dvc push`` first, then an atomic ``git push`` of branch and tag
     8 register   metadata and stats.json read back from the tag's commit go to MLflow
@@ -92,6 +95,8 @@ import yaml
 DATA_DIR = "data"
 METADATA_FILE = "metadata.yaml"
 STATS_FILE = "stats.json"
+INVALID_REGISTRY_FILE = "invalid_registry.json"
+SPLIT_REGISTRY_FILE = "split_registry.json"
 ASSETS_DIR = "assets"
 ANNOTATIONS_DIR = "annotations"
 SAMPLES_DIR = "samples"
@@ -163,10 +168,16 @@ def pointer_path(unit_dir: Path) -> Path:
 
 
 def _find_release_files(dataset: Dataset) -> list[Path]:
-    """Every file a release may write: metadata, stats, pointers and DVC's .gitignore files."""
+    """Every file a release commits: metadata, stats, registries, pointers, DVC's .gitignore.
+
+    A release never writes the registries; they are listed so that their
+    current state, added, modified or deleted, enters the release commit.
+    """
     return [
         dataset.metadata_path,
         dataset.stats_path,
+        dataset.root / INVALID_REGISTRY_FILE,
+        dataset.root / SPLIT_REGISTRY_FILE,
         *(pointer_path(unit_dir) for unit_dir in dataset.unit_dirs),
         dataset.root / ".gitignore",
         dataset.root / SAMPLES_DIR / ".gitignore",
