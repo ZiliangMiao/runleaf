@@ -30,7 +30,8 @@ A release runs steps 2-8 (step 1 is the caller supplying ``version``,
     5 git add    only metadata.yaml, stats.json, the registries, .dvc pointers and DVC's
                  .gitignore files
     6 commit     those paths as ``dataset(<name>): release <version>, <change>``, plus a tag
-    7 push       ``dvc push`` first, then an atomic ``git push`` of branch and tag
+    7 push       data first: copy missing objects to a mounted DVC remote in parallel, then
+                 ``dvc push``; last an atomic ``git push`` of branch and tag
     8 register   metadata and stats.json read back from the tag's commit go to MLflow
 
 Release, archive and unarchive commit by pathspec, so uncommitted changes
@@ -1457,6 +1458,65 @@ def release_units(
     }
 
 
+# More threads were not faster on the NAS share.
+COPY_WORKERS = 16
+
+
+def _copy_object(source: Path, target: Path) -> int:
+    """Copy one DVC object atomically and return its size in bytes."""
+    partial = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copyfile(source, partial)
+        # DVC trusts read-only objects and re-reads any other to verify its hash.
+        partial.chmod(0o444)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
+    return source.stat().st_size
+
+
+def copy_missing_objects(dataset: Dataset, log: Log) -> None:
+    """Step 7: copy the dataset's missing objects to a mounted DVC remote in parallel.
+
+    ``dvc push`` copies to a mounted directory one file at a time. It still runs
+    afterwards: it verifies the remote and uploads the ``.dir`` objects, whose
+    presence tells DVC that their files are complete. Other remotes are left to it.
+
+    Args:
+        dataset: The dataset being released.
+        log: Receives progress lines.
+    """
+    remote_name = run_dvc(dataset.repo, "config", "core.remote", log=log)
+    remote = Path(run_dvc(dataset.repo, "config", f"remote.{remote_name}.url", log=log))
+    if not remote.is_absolute():
+        return
+    cache = Path(run_dvc(dataset.repo, "cache", "dir", log=log)) / "files" / "md5"
+    remote_objects = remote / "files" / "md5"
+
+    digests: set[str] = set()
+    for unit_dir in dataset.unit_dirs:
+        if unit_dir.is_dir():
+            digest = read_pointer_md5(pointer_path(unit_dir))
+            entries = json.loads((cache / digest[:2] / digest[2:]).read_text(encoding="utf-8"))
+            digests.update(entry["md5"] for entry in entries)
+
+    prefixes = sorted({digest[:2] for digest in digests})
+    with ThreadPoolExecutor(max_workers=COPY_WORKERS) as executor:
+        for prefix in prefixes:
+            (remote_objects / prefix).mkdir(parents=True, exist_ok=True)
+        listings = executor.map(lambda prefix: os.listdir(remote_objects / prefix), prefixes)
+        existing = {prefix + name for prefix, names in zip(prefixes, listings) for name in names}
+        missing = sorted(digests - existing)
+        log(f"copying {len(missing)} of {len(digests)} objects to {remote}")
+        sizes = executor.map(
+            lambda digest: _copy_object(
+                cache / digest[:2] / digest[2:], remote_objects / digest[:2] / digest[2:]
+            ),
+            missing,
+        )
+        log(f"copied {sum(sizes) / 1e9:.2f} GB")
+
+
 def build_record(dataset: Dataset, version: str, released_by: str, log: Log) -> dict:
     """Step 8 input: read the released metadata back from the tag's commit.
 
@@ -1685,6 +1745,7 @@ def release_dataset(
         try:
             on_step(7, STEP_RUNNING)
             # Data first: a pushed tag must never point at data the remote lacks.
+            copy_missing_objects(dataset, log)
             run_dvc(dataset.repo, "push", "-R", dataset.relative(dataset.root), log=log)
             run_git(
                 dataset.repo,
@@ -1696,7 +1757,7 @@ def release_dataset(
                 log=log,
             )
             on_step(7, STEP_DONE)
-        except ReleaseError as error:
+        except (ReleaseError, OSError) as error:
             on_step(7, STEP_FAILED)
             raise ReleaseError(
                 f"push failed; the release commit and tag stay local. Release {version} again "
