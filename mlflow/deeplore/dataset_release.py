@@ -1246,10 +1246,38 @@ def check_split_overlap(dataset: Dataset, splits: list[str]) -> list[Finding]:
     return findings
 
 
+def _has_changed_records(
+    released: list[dict], current: list[dict], stats: Optional[dict[str, dict[str, int]]]
+) -> bool:
+    """Whether ``current`` differs from ``released`` by more than dropped retired charts.
+
+    Args:
+        released: The ``stats.json`` records of the previous release.
+        current: The ``stats.json`` records in the working tree.
+        stats: The script's current output; without it no chart counts as retired.
+
+    Returns:
+        ``True`` if a version, a count or a chart still in use changed.
+    """
+    if [record["version"] for record in released] != [record["version"] for record in current]:
+        return True
+    return any(
+        new["stats"]
+        != {
+            chart: counts
+            for chart, counts in old["stats"].items()
+            if stats is None or chart in stats or chart in new["stats"]
+        }
+        for old, new in zip(released, current)
+    )
+
+
 def check_stats(
     dataset: Dataset, metadata: dict[str, Any], log: Log
 ) -> tuple[list[Finding], Optional[dict[str, dict[str, int]]]]:
     """Run the statistics script and verify ``stats.json`` kept its released records.
+
+    A chart the script no longer prints may be dropped from the released records.
 
     Args:
         dataset: The dataset being released.
@@ -1261,31 +1289,14 @@ def check_stats(
         repository has no statistics script or the check failed.
     """
     findings: list[Finding] = []
-    relative = dataset.relative(dataset.stats_path)
-    if dataset.stats_path.is_file():
-        previous = metadata.get("version")
-        released = f"{dataset.tag(previous)}:{relative}" if previous else None
-        if released is None or not _succeeds(dataset.repo, "cat-file", "-e", released):
-            findings.append(
-                Finding(
-                    LEVEL_ERROR,
-                    "stats",
-                    f"{relative} exists but the previous release does not hold it; only a "
-                    "release writes this file, remove it",
-                )
-            )
-        elif run_git(dataset.repo, "show", released, log=lambda line: None) != (
-            dataset.stats_path.read_text(encoding="utf-8").strip()
-        ):
-            findings.append(
-                Finding(
-                    LEVEL_ERROR,
-                    "stats",
-                    f"{relative} differs from {released}; released records must not change, "
-                    f"restore it with `git checkout {dataset.tag(previous)} -- {relative}`",
-                )
-            )
-    if not (dataset.repo / STATS_SCRIPT).is_file():
+    stats = None
+    if (dataset.repo / STATS_SCRIPT).is_file():
+        log(f"computing statistics with {STATS_SCRIPT}")
+        try:
+            stats = run_stats_script(dataset, log)
+        except (ReleaseError, ValueError) as error:
+            findings.append(Finding(LEVEL_ERROR, "stats", f"{STATS_SCRIPT}: {error}"))
+    else:
         findings.append(
             Finding(
                 LEVEL_WARNING,
@@ -1293,13 +1304,35 @@ def check_stats(
                 f"{STATS_SCRIPT} does not exist in the repository; this version gets no statistics",
             )
         )
-        return findings, None
-    log(f"computing statistics with {STATS_SCRIPT}")
-    try:
-        stats = run_stats_script(dataset, log)
-    except (ReleaseError, ValueError) as error:
-        findings.append(Finding(LEVEL_ERROR, "stats", f"{STATS_SCRIPT}: {error}"))
-        return findings, None
+    if not dataset.stats_path.is_file():
+        return findings, stats
+
+    relative = dataset.relative(dataset.stats_path)
+    previous = metadata.get("version")
+    released = f"{dataset.tag(previous)}:{relative}" if previous else None
+    if released is None or not _succeeds(dataset.repo, "cat-file", "-e", released):
+        findings.append(
+            Finding(
+                LEVEL_ERROR,
+                "stats",
+                f"{relative} exists but the previous release does not hold it; only a "
+                "release writes this file, remove it",
+            )
+        )
+    elif _has_changed_records(
+        json.loads(run_git(dataset.repo, "show", released, log=lambda line: None)),
+        json.loads(dataset.stats_path.read_text(encoding="utf-8")),
+        stats,
+    ):
+        findings.append(
+            Finding(
+                LEVEL_ERROR,
+                "stats",
+                f"{relative} differs from {released}; released records must not change, except "
+                f"that a chart {STATS_SCRIPT} no longer prints may be dropped, restore it with "
+                f"`git checkout {dataset.tag(previous)} -- {relative}`",
+            )
+        )
     return findings, stats
 
 
